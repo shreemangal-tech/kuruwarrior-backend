@@ -1,0 +1,18 @@
+{
+  "name": "kurukshetra-astra-duel-backend",
+  "version": "2.0.0",
+  "description": "Unified Campaign Economy REST API + Real-Time P2P WebSocket Duel Relay for Kurukshetra: Astra Duel (Render.com Ready)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": ["kurukshetra", "mahabharata", "game-backend", "websocket-relay", "render"],
+  "license": "MIT"
+}
