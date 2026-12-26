@@ -630,7 +630,7 @@ wss.on("connection", (ws, req) => {
 
   let room = p2pRooms.get(code);
   if (!room) {
-    room = { host: null, join: null, hostHero: "arjuna", joinHero: "karna", createdAt: Date.now() };
+    room = { host: null, join: null, hostHero: "arjuna", joinHero: "karna", hostCustom: null, joinCustom: null, hostProto: 1, joinProto: 1, lastMatchEnd: null, createdAt: Date.now() };
     p2pRooms.set(code, room);
   }
   // Reject 3rd player trying to hijack an active 2-player room
@@ -662,14 +662,32 @@ wss.on("connection", (ws, req) => {
     }
 
     if (msg.type === "hello") {
-      if (role === "host" && msg.heroId) room.hostHero = msg.heroId;
-      if (role === "join" && msg.heroId) room.joinHero = msg.heroId;
+      if (role === "host") {
+        if (msg.heroId) room.hostHero = msg.heroId;
+        if (msg.customHero && typeof msg.customHero === "object") room.hostCustom = msg.customHero;
+        if (Number.isFinite(Number(msg.proto))) room.hostProto = Number(msg.proto);
+      }
+      if (role === "join") {
+        if (msg.heroId) room.joinHero = msg.heroId;
+        if (msg.customHero && typeof msg.customHero === "object") room.joinCustom = msg.customHero;
+        if (Number.isFinite(Number(msg.proto))) room.joinProto = Number(msg.proto);
+      }
 
       if (room.host && room.join && room.host.readyState === 1 && room.join.readyState === 1) {
-        room.host.send(JSON.stringify({ type: "matched", room: code, heroId: room.joinHero }));
-        room.join.send(JSON.stringify({ type: "matched", room: code, heroId: room.hostHero }));
+        const hostPayload = { type: "matched", room: code, heroId: room.joinHero, proto: room.joinProto };
+        if (room.joinCustom) hostPayload.customHero = room.joinCustom;
+        const joinPayload = { type: "matched", room: code, heroId: room.hostHero, proto: room.hostProto };
+        if (room.hostCustom) joinPayload.customHero = room.hostCustom;
+        room.host.send(JSON.stringify(hostPayload));
+        room.join.send(JSON.stringify(joinPayload));
       }
       return;
+    }
+
+    if (msg.type === "match_start" || msg.type === "rematch") {
+      room.lastMatchEnd = null;
+    } else if (msg.type === "match_end" && role === "host") {
+      room.lastMatchEnd = text;
     }
 
     const peer = role === "host" ? room.join : room.host;
@@ -686,6 +704,9 @@ wss.on("connection", (ws, req) => {
     r[role] = null;
     const peer = role === "host" ? r.join : r.host;
     if (peer && peer.readyState === 1) {
+      if (role === "host" && r.lastMatchEnd) {
+        try { peer.send(r.lastMatchEnd); } catch (_) {}
+      }
       try { peer.send(JSON.stringify({ type: "disconnected", room: code })); } catch (_) {}
       try { peer.close(1000, "Peer left"); } catch (_) {}
     }
