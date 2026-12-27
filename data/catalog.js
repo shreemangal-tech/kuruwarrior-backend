@@ -3,8 +3,8 @@
  * Mirrors GameCatalog.kt & EconomyModels.kt in the Android app.
  */
 
-const STARTER_COINS = 200;
-const STARTER_GEMS = 10;
+const STARTER_COINS = 300;
+const STARTER_GEMS = 15;
 const STARTER_INVENTORY = {
   agni: 1 // 1 starter Agni Astra charge; Sadharan Baan (normal) is always unlimited
 };
@@ -50,19 +50,19 @@ const ASTRA_SHOP = [
   { id: "agni",          name: "Agni Astra",         tier: "Starter",    unlockLevel: 1,  coinPrice: 150,  bundle3Price: 380,  maxCarry: 8 },
   { id: "varuna",        name: "Varunastra",         tier: "Starter",    unlockLevel: 1,  coinPrice: 150,  bundle3Price: 380,  maxCarry: 8 },
   { id: "bhauma",        name: "Bhaumastra",         tier: "Starter",    unlockLevel: 2,  coinPrice: 180,  bundle3Price: 460,  maxCarry: 8 },
-  { id: "vayu",          name: "Vayavyastra",        tier: "Starter",    unlockLevel: 3,  coinPrice: 220,  bundle3Price: 560,  maxCarry: 6 },
+  { id: "vayu",          name: "Vayavyastra",        tier: "Starter",    unlockLevel: 2,  coinPrice: 220,  bundle3Price: 560,  maxCarry: 6 },
   // Mid Tactical & Elemental (Lv 4-12)
-  { id: "parvata",       name: "Parvatastra",        tier: "Yoddha",     unlockLevel: 4,  coinPrice: 260,  bundle3Price: 660,  maxCarry: 6 },
+  { id: "parvata",       name: "Parvatastra",        tier: "Yoddha",     unlockLevel: 3,  coinPrice: 260,  bundle3Price: 660,  maxCarry: 6 },
   { id: "sammohana",     name: "Sammohanastra",      tier: "Yoddha",     unlockLevel: 5,  coinPrice: 280,  bundle3Price: 715,  maxCarry: 6 },
   { id: "tvashtra",      name: "Tvashtrastra",       tier: "Yoddha",     unlockLevel: 6,  coinPrice: 300,  bundle3Price: 765,  maxCarry: 6 },
   { id: "indra",         name: "Indrastra",          tier: "Yoddha",     unlockLevel: 7,  coinPrice: 340,  bundle3Price: 865,  maxCarry: 5 },
-  { id: "naga",          name: "Nagastra",           tier: "Yoddha",     unlockLevel: 8,  coinPrice: 360,  bundle3Price: 920,  maxCarry: 5 },
+  { id: "naga",          name: "Nagastra",           tier: "Yoddha",     unlockLevel: 4,  coinPrice: 360,  bundle3Price: 920,  maxCarry: 5 },
   { id: "pramohana",     name: "Pramohanastra",      tier: "Yoddha",     unlockLevel: 9,  coinPrice: 380,  bundle3Price: 970,  maxCarry: 5 },
   { id: "shabdabhedi",   name: "Shabdabhedi Baan",   tier: "Yoddha",     unlockLevel: 10, coinPrice: 420,  bundle3Price: 1070, maxCarry: 5 },
-  { id: "mohini",        name: "Mohinastra",         tier: "Yoddha",     unlockLevel: 11, coinPrice: 440,  bundle3Price: 1120, maxCarry: 5 },
-  { id: "garuda",        name: "Garudastra",         tier: "Yoddha",     unlockLevel: 12, coinPrice: 480,  bundle3Price: 1225, maxCarry: 5 },
+  { id: "mohini",        name: "Mohinastra",         tier: "Yoddha",     unlockLevel: 6, coinPrice: 440,  bundle3Price: 1120, maxCarry: 5 },
+  { id: "garuda",        name: "Garudastra",         tier: "Yoddha",     unlockLevel: 5, coinPrice: 480,  bundle3Price: 1225, maxCarry: 5 },
   // Advanced Maharathi (Lv 13-17)
-  { id: "chandra",       name: "Chandrahasastra",    tier: "Maharathi",  unlockLevel: 13, coinPrice: 520,  bundle3Price: 1325, maxCarry: 4 },
+  { id: "chandra",       name: "Chandrahasastra",    tier: "Maharathi",  unlockLevel: 6, coinPrice: 520,  bundle3Price: 1325, maxCarry: 4 },
   { id: "anjalika",      name: "Anjalikastra",       tier: "Maharathi",  unlockLevel: 14, coinPrice: 560,  bundle3Price: 1430, maxCarry: 4 },
   { id: "bhargava",      name: "Bhargavastra",       tier: "Maharathi",  unlockLevel: 15, coinPrice: 620,  bundle3Price: 1580, maxCarry: 4 },
   { id: "vajra",         name: "Vajrastra",          tier: "Maharathi",  unlockLevel: 16, coinPrice: 680,  bundle3Price: 1735, maxCarry: 4 },
