@@ -576,18 +576,36 @@ const server = http.createServer(async (req, res) => {
     // Google calls this public endpoint; only Google's verified signature authorizes settlement.
     if (req.method === "GET" && pathname === "/api/ads/ssv") {
       const allowedUnits = String(process.env.ADMOB_REWARDED_AD_UNIT_IDS || "").split(",").map(x => x.trim()).filter(Boolean);
-      if (!allowedUnits.length) return sendJson(res, 503, { ok: false, error: "SSV ad units are not configured" });
+      if (!allowedUnits.length) {
+        console.warn("[AdMob SSV] Rejected: rewarded ad-unit allowlist is not configured");
+        return sendJson(res, 503, { ok: false, error: "SSV ad units are not configured" });
+      }
       let params;
       try { params = await admobSsv.verifyCallback(req.url); }
-      catch (_) { return sendJson(res, 403, { ok: false, error: "SSV verification failed" }); }
-      if (!allowedUnits.includes(params.get("ad_unit"))) return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
+      catch (error) {
+        const knownReasons = new Set([
+          "Malformed SSV signature", "Duplicate callback parameter", "Unknown AdMob verification key",
+          "Invalid SSV signature", "AdMob verification keys unavailable", "Invalid AdMob key response"
+        ]);
+        const reason = knownReasons.has(error?.message) ? error.message : "Verification key retrieval or processing failed";
+        console.warn(`[AdMob SSV] Rejected: ${reason}`);
+        return sendJson(res, 403, { ok: false, error: "SSV verification failed" });
+      }
+      if (!allowedUnits.includes(params.get("ad_unit"))) {
+        console.warn("[AdMob SSV] Rejected: signed callback ad unit is not in the configured allowlist");
+        return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
+      }
       const userId = String(params.get("user_id") || "").trim();
-      if (!userId) return sendJson(res, 400, { ok: false, error: "Missing user_id" });
+      if (!userId) {
+        console.warn("[AdMob SSV] Rejected: signed callback is missing user_id");
+        return sendJson(res, 400, { ok: false, error: "Missing user_id" });
+      }
       const outcome = await dbStore.mutatePlayer(userId, (locked) => {
         normalizePlayer(locked);
         const result = admobSsv.settleReward(locked, params);
         return { save: result.ok && !result.duplicate, result };
       });
+      console.info(`[AdMob SSV] Settlement status=${outcome?.status || 404}; duplicate=${outcome?.duplicate === true}`);
       return sendJson(res, outcome?.status || 404, outcome || { ok: false });
     }
 
