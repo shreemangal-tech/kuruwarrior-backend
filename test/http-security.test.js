@@ -10,7 +10,8 @@ test("isolated HTTP guest auth, wallet integrity and room privacy", { timeout: 2
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kuru-backend-test-"));
   // No production database, credentials, or network mutations are used.
   const child = spawn(process.execPath, [path.join(__dirname, "../server.js")], {
-    env: { ...process.env, PORT: "0", DATABASE_URL: "", DATA_DIR: dir, ADMOB_REWARDED_AD_UNIT_IDS: "" },
+    env: { ...process.env, PORT: "0", DATABASE_URL: "", DATA_DIR: dir, ADMOB_REWARDED_AD_UNIT_IDS: "",
+      MIN_VERSION_CODE: "401", LATEST_VERSION_CODE: "401", LATEST_VERSION_NAME: "0.0.5" },
     stdio: ["ignore", "pipe", "pipe"], windowsHide: true
   });
   t.after(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -29,6 +30,15 @@ test("isolated HTTP guest auth, wallet integrity and room privacy", { timeout: 2
     return { status: response.status, body: await response.json() };
   };
   const id = "local-test-player";
+  const obsolete = await call("/api/app/version?versionCode=400");
+  assert.equal(obsolete.status, 200);
+  assert.equal(obsolete.body.updateRequired, true);
+  assert.equal(obsolete.body.updateAvailable, true);
+  assert.equal(obsolete.body.latestVersionName, "0.0.5");
+  const current = await call("/api/app/version?versionCode=401");
+  assert.equal(current.body.updateRequired, false);
+  assert.equal(current.body.updateAvailable, false);
+  assert.equal((await call("/api/app/version?versionCode=402")).body.updateRequired, false);
   const credentials = { deviceId: id, playerName: "Test Hero", installationCredential: "a".repeat(64) };
   const login = await call("/api/auth/guest", credentials);
   assert.equal(login.status, 200);

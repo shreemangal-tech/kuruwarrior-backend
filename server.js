@@ -207,9 +207,9 @@ const REAL_MONEY_IAP_ENABLED = false;
 
 // --- Game Version & Maintenance Control (configurable via Railway Environment Variables) ---
 const APP_VERSION_CONFIG = {
-  minVersionCode: Math.max(1, Number(process.env.MIN_VERSION_CODE || 400)),
-  latestVersionCode: Math.max(1, Number(process.env.LATEST_VERSION_CODE || 400)),
-  latestVersionName: String(process.env.LATEST_VERSION_NAME || "4.0.0").trim(),
+  minVersionCode: Math.max(1, Number(process.env.MIN_VERSION_CODE || 401)),
+  latestVersionCode: Math.max(1, Number(process.env.LATEST_VERSION_CODE || 401)),
+  latestVersionName: String(process.env.LATEST_VERSION_NAME || "0.0.5").trim(),
   playStoreUrl: String(
     process.env.PLAY_STORE_URL || "https://play.google.com/store/apps/details?id=com.shreemangal.kuruwarriors"
   ).trim(),
