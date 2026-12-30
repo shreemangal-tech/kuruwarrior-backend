@@ -90,4 +90,14 @@ function settleReward(player, params, now = Date.now()) {
   return { status: 200, ok: true, coinsEarned: coins, gemsEarned: gems, reviveGranted: pending.placement === "campaign_revive" };
 }
 
-module.exports = { verifyCallback, settleReward, PLACEMENTS };
+function isAllowedAdUnit(value, configuredUnits) {
+  const received = String(value || "");
+  return configuredUnits.some((unit) => {
+    const configured = String(unit).trim();
+    if (received === configured && received.length > 0) return true;
+    const fullId = /^ca-app-pub-\d+\/(\d+)$/.exec(configured);
+    return Boolean(fullId && received === fullId[1]);
+  });
+}
+
+module.exports = { verifyCallback, settleReward, PLACEMENTS, isAllowedAdUnit };

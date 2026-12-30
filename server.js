@@ -591,11 +591,19 @@ const server = http.createServer(async (req, res) => {
         console.warn(`[AdMob SSV] Rejected: ${reason}`);
         return sendJson(res, 403, { ok: false, error: "SSV verification failed" });
       }
-      if (!allowedUnits.includes(params.get("ad_unit"))) {
+      if (!admobSsv.isAllowedAdUnit(params.get("ad_unit"), allowedUnits)) {
         console.warn("[AdMob SSV] Rejected: signed callback ad unit is not in the configured allowlist");
         return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
       }
       const userId = String(params.get("user_id") || "").trim();
+      if (userId === "ssv_setup_check" && params.get("custom_data") === "ssv_setup_check") {
+        const timestamp = Number(params.get("timestamp"));
+        if (!Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) > 3600000) {
+          return sendJson(res, 400, { ok: false, error: "Expired setup callback" });
+        }
+        console.info("[AdMob SSV] Signed setup check accepted; no rewards granted");
+        return sendJson(res, 200, { ok: true, setupCheck: true, rewardsGranted: false });
+      }
       if (!userId) {
         console.warn("[AdMob SSV] Rejected: signed callback is missing user_id");
         return sendJson(res, 400, { ok: false, error: "Missing user_id" });
