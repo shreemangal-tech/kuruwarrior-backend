@@ -591,11 +591,8 @@ const server = http.createServer(async (req, res) => {
         console.warn(`[AdMob SSV] Rejected: ${reason}`);
         return sendJson(res, 403, { ok: false, error: "SSV verification failed" });
       }
-      if (!admobSsv.isAllowedAdUnit(params.get("ad_unit"), allowedUnits)) {
-        console.warn("[AdMob SSV] Rejected: signed callback ad unit is not in the configured allowlist");
-        return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
-      }
       const userId = String(params.get("user_id") || "").trim();
+      // A signed console probe validates reachability only; it never accesses a player or grants rewards.
       if (userId === "ssv_setup_check" && params.get("custom_data") === "ssv_setup_check") {
         const timestamp = Number(params.get("timestamp"));
         if (!Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) > 3600000) {
@@ -603,6 +600,12 @@ const server = http.createServer(async (req, res) => {
         }
         console.info("[AdMob SSV] Signed setup check accepted; no rewards granted");
         return sendJson(res, 200, { ok: true, setupCheck: true, rewardsGranted: false });
+      }
+      if (!admobSsv.isAllowedAdUnit(params.get("ad_unit"), allowedUnits)) {
+        const received = String(params.get("ad_unit") || "");
+        const displayUnit = /^(?:\d{1,30}|ca-app-pub-\d{1,30}\/\d{1,30})$/.test(received) ? received : "unrecognized format";
+        console.warn(`[AdMob SSV] Rejected: signed callback ad unit is not in the configured allowlist; received=${displayUnit}`);
+        return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
       }
       if (!userId) {
         console.warn("[AdMob SSV] Rejected: signed callback is missing user_id");
