@@ -9,6 +9,8 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const catalog = require("./data/catalog");
+const security = require("./security");
+const admobSsv = require("./admob-ssv");
 const dbStore = require("./db");
 const { WebSocketServer } = require("ws");
 
@@ -236,6 +238,7 @@ function checkRateLimit(req) {
   return bucket.count <= 180;
 }
 
+const STARTER_ASTRA_IDS = new Set(["agni", "varuna", "vayu", "parvata", "naga", "garuda", "mohini", "chandra"]);
 const ASTRA_MAP = Object.fromEntries(catalog.ASTRA_SHOP.map((a) => [a.id, a]));
 const LEVEL_MAP = Object.fromEntries(catalog.CAMPAIGN_LEVELS.map((l) => [l.level, l]));
 const HERO_MAP = Object.fromEntries(catalog.HERO_SHOP.map((h) => [h.id, h]));
@@ -267,7 +270,7 @@ function createDefaultPlayer(deviceId, playerName) {
     lastChestTier: "BRONZE",
     customHero: null,
     ownedCustomGear: [],
-    battleDeckAstraIds: ["agni", "varuna", "vayu", "parvata"],
+    battleDeckAstraIds: ["agni", "varuna", "vayu", "parvata", "naga"],
     dailyDealEpochDay: -1,
     missionEpochDay: -1,
     missionWins: 0,
@@ -292,7 +295,7 @@ function normalizePlayer(p) {
   if (!p.upgrades || typeof p.upgrades !== "object") p.upgrades = { bow_power: 0, ratha_armor: 0, tapas_regen: 0 };
   if (!Array.isArray(p.ownedCustomGear)) p.ownedCustomGear = [];
   if (!Array.isArray(p.battleDeckAstraIds) || p.battleDeckAstraIds.length === 0) {
-    p.battleDeckAstraIds = ["agni", "varuna", "vayu", "parvata"];
+    p.battleDeckAstraIds = ["agni", "varuna", "vayu", "parvata", "naga"];
   }
   if (!Array.isArray(p.claimedMissions)) p.claimedMissions = [];
   p.coins = Number.isFinite(Number(p.coins)) ? Math.max(0, Math.floor(Number(p.coins))) : catalog.STARTER_COINS;
@@ -318,7 +321,7 @@ function computeRankFromXp(xp) {
 }
 
 function sendJson(res, status, payload) {
-  const body = JSON.stringify(payload);
+  const body = JSON.stringify(payload, security.publicJson);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
@@ -366,11 +369,6 @@ async function authenticate(req) {
     const token = auth.slice(7).trim();
     const byTok = await dbStore.getPlayerByToken(token);
     if (byTok) return normalizePlayer(byTok);
-  }
-  const deviceId = String(req.headers["x-device-id"] || "").trim();
-  if (deviceId) {
-    const byId = await dbStore.getPlayerById(deviceId);
-    if (byId) return normalizePlayer(byId);
   }
   return null;
 }
@@ -448,34 +446,20 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && pathname === "/api/rooms/stats") {
-      const roomsList = [];
-      for (const [code, r] of p2pRooms.entries()) {
-        roomsList.push({
-          code,
-          hasHost: Boolean(r.host && r.host.readyState === 1),
-          hasJoin: Boolean(r.join && r.join.readyState === 1),
-          ageSec: Math.floor((Date.now() - (r.createdAt || Date.now())) / 1000)
-        });
-      }
-      return sendJson(res, 200, { ok: true, activeRooms: p2pRooms.size, rooms: roomsList });
+      return sendJson(res, 200, { ok: true, activeRooms: p2pRooms.size });
     }
 
     // 2. Guest Auth / Device Login
     if (req.method === "POST" && pathname === "/api/auth/guest") {
       const body = await readJsonBody(req);
-      const deviceId = String(body.deviceId || "").trim() || `dev_${crypto.randomBytes(6).toString("hex")}`;
-      const playerName = String(body.playerName || "Yoddha").trim() || "Yoddha";
-
-      let player = await dbStore.getPlayerById(deviceId);
-      let isNew = false;
-      if (!player) {
-        player = createDefaultPlayer(deviceId, playerName);
-        isNew = true;
-      } else if (body.playerName && body.playerName.trim()) {
-        player.playerName = body.playerName.trim().slice(0, 24);
+      const deviceId = String(body.deviceId || "").trim();
+      if (!/^[A-Za-z0-9_-]{8,100}$/.test(deviceId) || !security.credentialHash(body.installationCredential)) {
+        return sendJson(res, 400, { ok: false, error: "A valid installation credential and player ID are required" });
       }
-      player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
+      const playerName = String(body.playerName || "Yoddha").trim().slice(0, 24) || "Yoddha";
+      const result = await dbStore.registerGuest(deviceId, playerName, body.installationCredential, createDefaultPlayer);
+      if (!result) return sendJson(res, 403, { ok: false, error: "Legacy accounts require verified recovery; local progress remains available", code: "CREDENTIAL_REQUIRED" });
+      const { player, isNew } = result;
       const token = await dbStore.createToken(deviceId);
 
       return sendJson(res, 200, { ok: true, isNew, token, profile: player });
@@ -499,7 +483,22 @@ const server = http.createServer(async (req, res) => {
     // 4. Leaderboard (Indexed SQL query on PostgreSQL — instant at 1 Lakh+ users)
     if (req.method === "GET" && pathname === "/api/leaderboard") {
       const rows = await dbStore.getLeaderboard(20);
-      return sendJson(res, 200, { ok: true, leaderboard: rows });
+      return sendJson(res, 200, { ok: true, leaderboard: security.publicLeaderboard(rows) });
+    }
+
+    // Google calls this public endpoint; only Google's verified signature authorizes settlement.
+    if (req.method === "GET" && pathname === "/api/ads/ssv") {
+      const allowedUnits = String(process.env.ADMOB_REWARDED_AD_UNIT_IDS || "").split(",").map(x => x.trim()).filter(Boolean);
+      if (!allowedUnits.length) return sendJson(res, 503, { ok: false, error: "SSV ad units are not configured" });
+      let params;
+      try { params = await admobSsv.verifyCallback(req.url); }
+      catch (_) { return sendJson(res, 403, { ok: false, error: "SSV verification failed" }); }
+      if (!allowedUnits.includes(params.get("ad_unit"))) return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
+      const outcome = await dbStore.mutatePlayer(params.get("user_id"), locked => {
+        const result = admobSsv.settleReward(locked, params);
+        return { save: result.ok && !result.duplicate, result };
+      });
+      return sendJson(res, outcome?.status || 404, outcome || { ok: false });
     }
 
     // --- Authenticated Endpoints ---
@@ -516,181 +515,62 @@ const server = http.createServer(async (req, res) => {
     // 5B. Unified Offline-First Profile & Coins Reconciliation Sync (POST /api/player/sync)
     if (req.method === "POST" && pathname === "/api/player/sync") {
       const body = await readJsonBody(req);
-      const clampInt = (v, lo, hi, fb) => {
-        const n = Number(v);
-        return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.floor(n))) : fb;
-      };
-      if (typeof body.playerName === "string" && body.playerName.trim()) {
-        player.playerName = body.playerName.trim().slice(0, 24);
-      }
-      // Reconcile coins & gems with anti-cheat sanity bounds (supports offline earnings + local spends)
-      if (body.coins !== undefined) {
-        const clientCoins = clampInt(body.coins, 0, 5000000, player.coins);
-        const maxJump = player.coins + 25000;
-        player.coins = Math.min(clientCoins, maxJump);
-      }
-      if (body.gems !== undefined) {
-        const clientGems = clampInt(body.gems, 0, 100000, player.gems);
-        const maxGemJump = player.gems + 500;
-        player.gems = Math.min(clientGems, maxGemJump);
-      }
-      if (body.xp !== undefined) {
-        player.xp = Math.max(player.xp, clampInt(body.xp, 0, 5000000, player.xp));
-        player.yoddhaRank = computeRankFromXp(player.xp);
-      }
-      if (body.highestUnlockedStage !== undefined) {
-        player.highestUnlockedStage = Math.max(
-          player.highestUnlockedStage,
-          clampInt(body.highestUnlockedStage, 1, catalog.CAMPAIGN_LEVELS.length, player.highestUnlockedStage)
-        );
-      }
-      if (body.stageStars && typeof body.stageStars === "object") {
-        for (const [k, v] of Object.entries(body.stageStars)) {
-          const st = parseInt(k, 10);
-          if (st >= 1 && st <= catalog.CAMPAIGN_LEVELS.length) {
-            const stars = clampInt(v, 0, 3, 0);
-            player.stageStars[String(st)] = Math.max(player.stageStars[String(st)] || 0, stars);
-          }
-        }
-      }
-      if (body.astraInventory && typeof body.astraInventory === "object") {
-        for (const [aid, qty] of Object.entries(body.astraInventory)) {
-          const spec = ASTRA_MAP[aid];
-          if (spec) {
-            player.astraInventory[aid] = clampInt(qty, 0, spec.maxCarry, player.astraInventory[aid] || 0);
-          }
-        }
-      }
-      if (Array.isArray(body.unlockedHeroes)) {
-        const merged = new Set(player.unlockedHeroes || ["arjuna"]);
-        for (const h of body.unlockedHeroes) {
-          if (typeof h === "string" && (HERO_MAP[h] || h === "custom_yoddha")) merged.add(h);
-        }
-        player.unlockedHeroes = Array.from(merged);
-      }
-      if (body.upgrades && typeof body.upgrades === "object") {
-        for (const [uid, lv] of Object.entries(body.upgrades)) {
-          const spec = UPGRADE_MAP[uid];
-          if (spec) {
-            player.upgrades[uid] = Math.max(player.upgrades[uid] || 0, clampInt(lv, 0, spec.maxLevel, 0));
-          }
-        }
-      }
-      if (body.dailyStreak !== undefined) player.dailyStreak = clampInt(body.dailyStreak, 0, 7, player.dailyStreak);
-      if (body.lastDailyClaimEpochDay !== undefined) {
-        player.lastDailyClaimEpochDay = Math.max(player.lastDailyClaimEpochDay || -1, Number(body.lastDailyClaimEpochDay) || -1);
-      }
-      if (body.winStreak !== undefined) player.winStreak = clampInt(body.winStreak, 0, 999, player.winStreak);
-      if (body.bestWinStreak !== undefined) player.bestWinStreak = Math.max(player.bestWinStreak || 0, clampInt(body.bestWinStreak, 0, 999, 0));
-      if (body.chestProgress !== undefined) player.chestProgress = clampInt(body.chestProgress, 0, 2, player.chestProgress);
-      if (body.pendingChests !== undefined) player.pendingChests = clampInt(body.pendingChests, 0, 50, player.pendingChests);
-      if (body.pendingSwarnaChests !== undefined) player.pendingSwarnaChests = clampInt(body.pendingSwarnaChests, 0, player.pendingChests, 0);
-      if (typeof body.lastChestTier === "string" && (body.lastChestTier === "SWARNA" || body.lastChestTier === "BRONZE")) {
-        player.lastChestTier = body.lastChestTier;
-      }
-      if (body.customHero && typeof body.customHero === "object") {
-        player.customHero = body.customHero;
-      }
-      if (Array.isArray(body.ownedCustomGear)) {
-        const gSet = new Set(player.ownedCustomGear || []);
-        for (const g of body.ownedCustomGear) if (typeof g === "string" && g.trim()) gSet.add(g.trim());
-        player.ownedCustomGear = Array.from(gSet).slice(0, 120);
-      }
-      if (Array.isArray(body.battleDeckAstraIds) && body.battleDeckAstraIds.length > 0) {
-        player.battleDeckAstraIds = body.battleDeckAstraIds
-          .filter((id) => typeof id === "string" && id.trim())
-          .slice(0, 5);
-      }
-      if (body.tutorialCompleted === true) player.tutorialCompleted = true;
-      if (body.trophies !== undefined) {
-        const clientTrophies = clampInt(body.trophies, 0, 50000, player.trophies || 0);
-        if (Math.abs(clientTrophies - (player.trophies || 0)) <= 120) {
-          player.trophies = clientTrophies;
-        }
-      }
-      if (body.astraLevels && typeof body.astraLevels === "object") {
-        player.astraLevels = player.astraLevels || {};
-        for (const [aid, lv] of Object.entries(body.astraLevels)) {
-          if (ASTRA_MAP[aid]) {
-            const safeLv = clampInt(lv, 1, 5, 1);
-            player.astraLevels[aid] = Math.max(player.astraLevels[aid] || 1, safeLv);
-          }
-        }
-      }
-      player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, profile: player });
+      // Keep offline progress recoverable without trusting it as a wallet or ranked result.
+      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
+        locked.offlineSnapshot = body;
+        if (typeof body.playerName === "string" && body.playerName.trim()) locked.playerName = body.playerName.trim().slice(0, 24);
+        return { save: true, result: { ok: true, offlineBackupSaved: true, authoritative: false } };
+      });
+      return sendJson(res, 200, outcome);
     }
 
     // 5C. Quick Duel & Matsya Yantra Reward Sync
     if (req.method === "POST" && pathname === "/api/battle/quick-duel") {
-      const body = await readJsonBody(req);
-      const victory = Boolean(body.victory);
-      const headshots = Math.max(0, Math.min(30, parseInt(body.headshots || 0, 10) || 0));
-      const astrasInvoked = Math.max(0, Math.min(50, parseInt(body.astrasInvoked || 0, 10) || 0));
-      const isRankedPvp = Boolean(body.isRankedPvp);
-      const coinsEarned = victory ? (isRankedPvp ? 140 : 120) + headshots * 15 : 35;
-      const gemsEarned = victory ? 2 : 0;
-      const xpEarned = victory ? 90 + headshots * 10 : 30;
-      const trophyDelta = isRankedPvp ? computeTrophyDelta(victory, player.trophies || 0) : 0;
-      player.coins += coinsEarned;
-      player.gems += gemsEarned;
-      player.xp += xpEarned;
-      player.trophies = Math.max(0, (player.trophies || 0) + trophyDelta);
-      player.yoddhaRank = computeRankFromXp(player.xp);
-      if (victory) {
-        player.winStreak = (player.winStreak || 0) + 1;
-        player.bestWinStreak = Math.max(player.bestWinStreak || 0, player.winStreak);
-        player.chestProgress = (player.chestProgress || 0) + 1;
-        if (player.chestProgress >= 3) {
-          player.chestProgress = 0;
-          player.pendingChests = (player.pendingChests || 0) + 1;
-        }
-      } else {
-        player.winStreak = 0;
-      }
-      player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      const league = leagueForTrophies(player.trophies);
-      return sendJson(res, 200, { ok: true, coinsEarned, gemsEarned, xpEarned, trophyDelta, trophies: player.trophies, league: league.title, profile: player });
+      await readJsonBody(req);
+      return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
     }
 
     if (req.method === "POST" && pathname === "/api/battle/matsya") {
-      const body = await readJsonBody(req);
-      const score = Math.max(0, Math.min(25000, parseInt(body.score || 0, 10) || 0));
-      const coinsEarned = Math.min(450, Math.max(25, Math.floor(score / 4)));
-      const xpEarned = Math.min(300, Math.max(20, Math.floor(score / 5)));
-      player.coins += coinsEarned;
-      player.xp += xpEarned;
-      player.yoddhaRank = computeRankFromXp(player.xp);
-      player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, coinsEarned, xpEarned, profile: player });
+      await readJsonBody(req);
+      return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
     }
 
     if (req.method === "POST" && pathname === "/api/chest/buy-swarna") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const body = await readJsonBody(req);
-      const gemCost = Math.max(1, Math.min(100, parseInt(body.gemCost || 12, 10) || 12));
+      const gemCost = 12; // Server-owned price; ignore client pricing.
       if (player.gems < gemCost) {
-        return sendJson(res, 400, { ok: false, error: "Not enough Gems", profile: player });
+        return reply(400, { ok: false, error: "Not enough Gems", profile: player });
       }
       player.gems -= gemCost;
-      player.coins += 220;
+      player.pendingChests = (player.pendingChests || 0) + 1;
+      player.pendingSwarnaChests = (player.pendingSwarnaChests || 0) + 1;
+      player.lastChestTier = "SWARNA";
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, profile: player });
+
+      return reply(200, { ok: true, profile: player });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 6. Buy Astra Charge (qty = 1 or 3)
     if (req.method === "POST" && pathname === "/api/shop/buy-astra") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const body = await readJsonBody(req);
       const astraId = String(body.astraId || "");
       const qty = Number(body.qty) === 3 ? 3 : 1;
       const spec = ASTRA_MAP[astraId];
-      if (!spec) return sendJson(res, 404, { ok: false, error: "Unknown Astra" });
+      if (!spec) return reply(404, { ok: false, error: "Unknown Astra" });
 
+      if (spec.tier !== "Mahastra") return reply(400, { ok: false, error: "Tactical Astras are unlimited and do not require charges" });
       if (player.highestUnlockedStage < spec.unlockLevel) {
-        return sendJson(res, 403, {
+        return reply(403, {
           ok: false,
           error: `Unlocks at Campaign Level ${spec.unlockLevel}`
         });
@@ -698,7 +578,7 @@ const server = http.createServer(async (req, res) => {
 
       const owned = Number(player.astraInventory[astraId] || 0);
       if (owned >= spec.maxCarry) {
-        return sendJson(res, 400, {
+        return reply(400, {
           ok: false,
           error: `Max carry reached (${owned}/${spec.maxCarry})`
         });
@@ -707,7 +587,7 @@ const server = http.createServer(async (req, res) => {
       const actualQty = Math.min(qty, spec.maxCarry - owned);
       const price = actualQty === 3 ? spec.bundle3Price : spec.coinPrice * actualQty;
       if (player.coins < price) {
-        return sendJson(res, 400, {
+        return reply(400, {
           ok: false,
           error: `Need ${price} Swarna Mudras (have ${player.coins})`
         });
@@ -716,258 +596,189 @@ const server = http.createServer(async (req, res) => {
       player.coins -= price;
       player.astraInventory[astraId] = owned + actualQty;
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
 
-      return sendJson(res, 200, {
+
+      return reply(200, {
         ok: true,
         bought: { astraId, qty: actualQty, cost: price, newStock: player.astraInventory[astraId] },
         profile: player
       });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 7. Consume 1 Astra Charge on Fire (All 20 Tactical Arrows are UNLIMITED once unlocked; only Supreme Mahastras use charges)
     if (req.method === "POST" && pathname === "/api/battle/consume-astra") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const body = await readJsonBody(req);
       const astraId = String(body.astraId || "");
       const MAHASTRA_IDS = new Set(["yama", "narayana", "sudarshana", "pashupata", "brahma", "vaishnava", "brahmashirsha", "brahmanda"]);
       if (astraId === "normal" || !MAHASTRA_IDS.has(astraId)) {
-        return sendJson(res, 200, { ok: true, astraId, remaining: -1, unlimited: true, profile: player });
+        return reply(200, { ok: true, astraId, remaining: -1, unlimited: true, profile: player });
       }
       const owned = Number(player.astraInventory[astraId] || 0);
       if (owned <= 0) {
-        return sendJson(res, 400, { ok: false, error: `No ${astraId} charges left`, remaining: 0 });
+        return reply(400, { ok: false, error: `No ${astraId} charges left`, remaining: 0 });
       }
       player.astraInventory[astraId] = owned - 1;
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, {
+
+      return reply(200, {
         ok: true,
         astraId,
         remaining: player.astraInventory[astraId],
         profile: player
       });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 8. Complete Campaign Stage (Server-authoritative payout)
     if (req.method === "POST" && pathname === "/api/campaign/complete") {
-      const body = await readJsonBody(req);
-      const stageNum = Math.floor(Number(body.stage || 1));
-      const victory = Boolean(body.victory);
-      const rawHp = Number(body.hpRatio);
-      const hpRatio = Number.isFinite(rawHp) ? Math.max(0, Math.min(1, rawHp)) : 0;
-      const levelSpec = LEVEL_MAP[stageNum];
-      if (!levelSpec) return sendJson(res, 404, { ok: false, error: "Invalid campaign stage" });
-
-      if (stageNum > player.highestUnlockedStage) {
-        return sendJson(res, 403, { ok: false, error: "Stage is locked" });
-      }
-
-      let reward;
-      const todayDay = Math.floor(Date.now() / 86400000);
-      if (player.missionEpochDay !== todayDay) {
-        player.missionEpochDay = todayDay;
-        player.missionWins = 0;
-        player.missionHeadshots = 0;
-        player.missionAstras = 0;
-        player.claimedMissions = [];
-      }
-      const safeHeadshots = Number.isFinite(Number(body.headshots)) ? Math.max(0, Math.min(25, Math.floor(Number(body.headshots)))) : 0;
-      const safeAstras = Number.isFinite(Number(body.astrasInvoked)) ? Math.max(0, Math.min(50, Math.floor(Number(body.astrasInvoked)))) : 0;
-      player.missionHeadshots = (player.missionHeadshots || 0) + safeHeadshots;
-      player.missionAstras = (player.missionAstras || 0) + safeAstras;
-
-      if (!victory) {
-        player.winStreak = 0;
-        const consolationCoins = Math.max(25, Math.round(levelSpec.replayCoins * 0.35));
-        const consolationXp = Math.max(15, Math.round(levelSpec.xpReward * 0.25));
-        player.coins += consolationCoins;
-        player.xp += consolationXp;
-        player.yoddhaRank = computeRankFromXp(player.xp);
-        player.updatedAt = Date.now();
-        await dbStore.savePlayer(player);
-        reward = {
-          stage: stageNum,
-          victory: false,
-          stars: 0,
-          isFirstClear: false,
-          coinsEarned: consolationCoins,
-          streakBonusCoins: 0,
-          gemsEarned: 0,
-          xpEarned: consolationXp,
-          bonusAstraId: null,
-          bonusAstraQty: 0,
-          nextStageUnlocked: false,
-          chestAwarded: false
-        };
-      } else {
-        const stars = hpRatio >= 0.65 ? 3 : hpRatio >= 0.30 ? 2 : 1;
-        const prevStars = Number(player.stageStars[String(stageNum)] || 0);
-        const isFirstClear = prevStars === 0;
-        player.winStreak = (player.winStreak || 0) + 1;
-        player.bestWinStreak = Math.max(player.bestWinStreak || 0, player.winStreak);
-        player.missionWins = (player.missionWins || 0) + 1;
-
-        const baseCoins = isFirstClear ? levelSpec.firstClearCoins : levelSpec.replayCoins;
-        const streakPct = player.winStreak >= 5 ? 0.50 : player.winStreak >= 3 ? 0.30 : player.winStreak >= 2 ? 0.15 : 0;
-        const streakBonusCoins = Math.round(baseCoins * streakPct);
-        const coinsEarned = baseCoins + streakBonusCoins;
-        const gemsEarned = isFirstClear ? levelSpec.firstClearGems : (stars === 3 && prevStars < 3 ? 2 : 0);
-        const xpEarned = isFirstClear ? levelSpec.xpReward : Math.round(levelSpec.xpReward * 0.45);
-
-        let chestAwarded = false;
-        player.chestProgress = (player.chestProgress || 0) + 1;
-        if (player.chestProgress >= 3 || (isFirstClear && levelSpec.isBoss)) {
-          if (player.chestProgress >= 3) player.chestProgress = 0;
-          player.pendingChests = (player.pendingChests || 0) + 1;
-          player.lastChestTier = (player.winStreak >= 5 || levelSpec.isBoss) ? "SWARNA" : "BRONZE";
-          chestAwarded = true;
-        }
-
-        player.coins += coinsEarned;
-        player.gems += gemsEarned;
-        player.xp += xpEarned;
-        player.yoddhaRank = computeRankFromXp(player.xp);
-        player.stageStars[String(stageNum)] = Math.max(prevStars, stars);
-
-        let bonusAstraId = null;
-        let bonusAstraQty = 0;
-        if (isFirstClear && levelSpec.bonusAstraId) {
-          const shopSpec = ASTRA_MAP[levelSpec.bonusAstraId];
-          const cur = Number(player.astraInventory[levelSpec.bonusAstraId] || 0);
-          const cap = shopSpec ? shopSpec.maxCarry : 8;
-          const next = Math.min(cap, cur + levelSpec.bonusAstraQty);
-          player.astraInventory[levelSpec.bonusAstraId] = next;
-          bonusAstraId = levelSpec.bonusAstraId;
-          bonusAstraQty = levelSpec.bonusAstraQty;
-        }
-
-        let nextStageUnlocked = false;
-        if (stageNum === player.highestUnlockedStage && stageNum < catalog.CAMPAIGN_LEVELS.length) {
-          player.highestUnlockedStage = stageNum + 1;
-          nextStageUnlocked = true;
-        }
-        player.updatedAt = Date.now();
-        await dbStore.savePlayer(player);
-
-        reward = {
-          stage: stageNum,
-          victory: true,
-          stars,
-          isFirstClear,
-          coinsEarned,
-          streakBonusCoins,
-          gemsEarned,
-          xpEarned,
-          bonusAstraId,
-          bonusAstraQty,
-          nextStageUnlocked,
-          chestAwarded
-        };
-      }
-
-      return sendJson(res, 200, { ok: true, reward, profile: player });
+      await readJsonBody(req);
+      return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
     }
 
     // 9. Unlock Hero
     if (req.method === "POST" && pathname === "/api/shop/unlock-hero") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const body = await readJsonBody(req);
       const heroId = String(body.heroId || "");
       const spec = HERO_MAP[heroId];
-      if (!spec) return sendJson(res, 404, { ok: false, error: "Unknown Hero" });
+      if (!spec) return reply(404, { ok: false, error: "Unknown Hero" });
       if (player.unlockedHeroes.includes(heroId)) {
-        return sendJson(res, 200, { ok: true, alreadyUnlocked: true, profile: player });
+        return reply(200, { ok: true, alreadyUnlocked: true, profile: player });
       }
       const useGems = Boolean(body.useGems);
       if (useGems) {
         if (player.gems < spec.gemPrice) {
-          return sendJson(res, 400, { ok: false, error: `Need ${spec.gemPrice} Divya Ratna` });
+          return reply(400, { ok: false, error: `Need ${spec.gemPrice} Divya Ratna` });
         }
         player.gems -= spec.gemPrice;
       } else {
         if (player.coins < spec.coinPrice) {
-          return sendJson(res, 400, { ok: false, error: `Need ${spec.coinPrice} Swarna Mudras` });
+          return reply(400, { ok: false, error: `Need ${spec.coinPrice} Swarna Mudras` });
         }
         player.coins -= spec.coinPrice;
       }
       player.unlockedHeroes.push(heroId);
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, heroId, profile: player });
+
+      return reply(200, { ok: true, heroId, profile: player });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 10. Permanent Yoddha Upgrade
     if (req.method === "POST" && pathname === "/api/shop/upgrade") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const body = await readJsonBody(req);
       const upgradeId = String(body.upgradeId || "");
       const spec = UPGRADE_MAP[upgradeId];
-      if (!spec) return sendJson(res, 404, { ok: false, error: "Unknown Upgrade" });
+      if (!spec) return reply(404, { ok: false, error: "Unknown Upgrade" });
       const curLv = Number(player.upgrades[upgradeId] || 0);
       if (curLv >= spec.maxLevel) {
-        return sendJson(res, 400, { ok: false, error: "Already at max level" });
+        return reply(400, { ok: false, error: "Already at max level" });
       }
       const cost = spec.baseCost + curLv * spec.stepCost;
       if (player.coins < cost) {
-        return sendJson(res, 400, { ok: false, error: `Need ${cost} Swarna Mudras` });
+        return reply(400, { ok: false, error: `Need ${cost} Swarna Mudras` });
       }
       player.coins -= cost;
       player.upgrades[upgradeId] = curLv + 1;
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, upgradeId, newLevel: curLv + 1, cost, profile: player });
+
+      return reply(200, { ok: true, upgradeId, newLevel: curLv + 1, cost, profile: player });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 11. Daily Sankalp Claim
     if (req.method === "POST" && pathname === "/api/daily/claim") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const todayEpochDay = Math.floor(Date.now() / 86400000);
       if (player.lastDailyClaimEpochDay === todayEpochDay) {
-        return sendJson(res, 400, { ok: false, error: "Daily Sankalp already claimed today" });
+        return reply(400, { ok: false, error: "Daily Sankalp already claimed today" });
       }
       const nextStreak =
         player.lastDailyClaimEpochDay === todayEpochDay - 1
           ? (player.dailyStreak % 7) + 1
           : 1;
-      const reward = catalog.DAILY_REWARDS[nextStreak - 1];
+      const reward = { ...catalog.DAILY_REWARDS[nextStreak - 1] };
+      const rewardSpec = ASTRA_MAP[reward.astraId];
+      // Tactical Astras are unlimited; disclose their actual coin conversion.
+      if (rewardSpec && rewardSpec.tier !== "Mahastra") {
+        const convertedCoins = Math.max(50, Math.round(rewardSpec.coinPrice * 0.5)) * Math.max(0, Number(reward.qty) || 0);
+        reward.coins += convertedCoins;
+        reward.convertedCoins = convertedCoins;
+        reward.astraId = null;
+        reward.qty = 0;
+      }
       player.dailyStreak = nextStreak;
       player.lastDailyClaimEpochDay = todayEpochDay;
       player.coins += reward.coins;
       player.gems += reward.gems;
-      if (reward.astraId) {
+      if (reward.astraId && ASTRA_MAP[reward.astraId]?.tier === "Mahastra" && ASTRA_MAP[reward.astraId].unlockLevel <= player.highestUnlockedStage) {
         const cur = Number(player.astraInventory[reward.astraId] || 0);
         const cap = (ASTRA_MAP[reward.astraId] || {}).maxCarry || 8;
         player.astraInventory[reward.astraId] = Math.min(cap, cur + reward.qty);
       }
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, dailyReward: reward, profile: player });
+
+      return reply(200, { ok: true, dailyReward: reward, profile: player });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 12. Open Divya Peti (Mystery Chest)
     if (req.method === "POST" && pathname === "/api/chest/open") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       if ((player.pendingChests || 0) <= 0) {
-        return sendJson(res, 400, { ok: false, error: "No Divya Peti available to open" });
+        return reply(400, { ok: false, error: "No Divya Peti available to open" });
       }
-      const isSwarna = player.lastChestTier === "SWARNA";
+      const isSwarna = (player.pendingSwarnaChests || 0) > 0;
+      if (isSwarna) player.pendingSwarnaChests -= 1;
       player.pendingChests -= 1;
       const coins = isSwarna ? (220 + Math.floor(Math.random() * 120)) : (130 + Math.floor(Math.random() * 75));
       const gems = isSwarna ? (5 + Math.floor(Math.random() * 4)) : (2 + Math.floor(Math.random() * 3));
-      const pool = catalog.ASTRA_SHOP.filter((a) => a.unlockLevel <= Math.min(24, player.highestUnlockedStage + 2));
-      const pick = pool[Math.floor(Math.random() * pool.length)] || catalog.ASTRA_SHOP[1];
-      const qty = isSwarna && pick.maxCarry >= 2 ? 2 : 1;
-      const curStock = Number(player.astraInventory[pick.id] || 0);
-      player.astraInventory[pick.id] = Math.min(pick.maxCarry, curStock + qty);
+      const pool = catalog.ASTRA_SHOP.filter((a) => a.tier === "Mahastra" && a.unlockLevel <= player.highestUnlockedStage);
+      const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+      const qty = pick ? Math.min(isSwarna ? 2 : 1, Math.max(0, pick.maxCarry - (player.astraInventory[pick.id] || 0))) : 0;
+      if (pick) player.astraInventory[pick.id] = (player.astraInventory[pick.id] || 0) + qty;
       player.coins += coins;
       player.gems += gems;
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, {
+
+      return reply(200, {
         ok: true,
-        chest: { tier: isSwarna ? "SWARNA" : "BRONZE", coins, gems, astraId: pick.id, astraName: pick.name, qty },
+        chest: { tier: isSwarna ? "SWARNA" : "BRONZE", coins, gems, astraId: pick?.id || null, astraName: pick?.name || null, qty },
         profile: player
       });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 13. Claim Daily Mission Reward
     if (req.method === "POST" && pathname === "/api/missions/claim") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const body = await readJsonBody(req);
       const missionId = String(body.missionId || "");
       const todayDay = Math.floor(Date.now() / 86400000);
@@ -984,102 +795,76 @@ const server = http.createServer(async (req, res) => {
         astra_3: { need: 3, have: player.missionAstras || 0, coins: 0, gems: 4 }
       };
       const m = missions[missionId];
-      if (!m) return sendJson(res, 404, { ok: false, error: "Unknown mission" });
+      if (!m) return reply(404, { ok: false, error: "Unknown mission" });
       player.claimedMissions = player.claimedMissions || [];
       if (player.claimedMissions.includes(missionId)) {
-        return sendJson(res, 400, { ok: false, error: "Mission already claimed today" });
+        return reply(400, { ok: false, error: "Mission already claimed today" });
       }
       if (m.have < m.need) {
-        return sendJson(res, 400, { ok: false, error: "Mission not yet completed" });
+        return reply(400, { ok: false, error: "Mission not yet completed" });
       }
       player.claimedMissions.push(missionId);
       player.coins += m.coins;
       player.gems += m.gems;
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, missionId, coins: m.coins, gems: m.gems, profile: player });
+
+      return reply(200, { ok: true, missionId, coins: m.coins, gems: m.gems, profile: player });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
     // 14. Buy Guru Drona's Daily 40% OFF Deal
     if (req.method === "POST" && pathname === "/api/shop/buy-daily-deal") {
+      const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
+        normalizePlayer(player);
+        const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const todayDay = Math.floor(Date.now() / 86400000);
       if (player.dailyDealEpochDay === todayDay) {
-        return sendJson(res, 400, { ok: false, error: "Daily Deal already claimed today" });
+        return reply(400, { ok: false, error: "Daily Deal already claimed today" });
       }
-      const eligible = catalog.ASTRA_SHOP.filter((a) => a.unlockLevel <= Math.min(24, player.highestUnlockedStage + 2));
+      const eligible = catalog.ASTRA_SHOP.filter((a) => a.tier === "Mahastra" && a.unlockLevel <= player.highestUnlockedStage);
+      if (!eligible.length) return reply(403, { ok: false, error: "Mahastra deals unlock with campaign progression" });
       const spec = eligible[todayDay % eligible.length] || catalog.ASTRA_SHOP[1];
       const owned = Number(player.astraInventory[spec.id] || 0);
       if (owned >= spec.maxCarry) {
-        return sendJson(res, 400, { ok: false, error: `Max carry reached for ${spec.name}` });
+        return reply(400, { ok: false, error: `Max carry reached for ${spec.name}` });
       }
       const dealPrice = Math.max(50, Math.round(spec.coinPrice * 0.60));
       if (player.coins < dealPrice) {
-        return sendJson(res, 400, { ok: false, error: `Need ${dealPrice} Coins` });
+        return reply(400, { ok: false, error: `Need ${dealPrice} Coins` });
       }
       player.coins -= dealPrice;
       player.astraInventory[spec.id] = owned + 1;
       player.dailyDealEpochDay = todayDay;
       player.updatedAt = Date.now();
-      await dbStore.savePlayer(player);
-      return sendJson(res, 200, { ok: true, astraId: spec.id, price: dealPrice, profile: player });
+
+      return reply(200, { ok: true, astraId: spec.id, price: dealPrice, profile: player });
+      });
+      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
+    }
+
+    if (req.method === "POST" && pathname === "/api/ads/prepare") {
+      if (!String(process.env.ADMOB_REWARDED_AD_UNIT_IDS || "").trim()) return sendJson(res, 503, { ok: false, code: "SSV_NOT_CONFIGURED" });
+      const body = await readJsonBody(req);
+      const placement = String(body.placement || "");
+      if (!admobSsv.PLACEMENTS.has(placement)) return sendJson(res, 400, { ok: false, error: "Unknown placement" });
+      const outcome = await dbStore.mutatePlayer(player.playerId, locked => {
+        const now = Date.now();
+        locked.pendingAdRewards = locked.pendingAdRewards || {};
+        for (const [id, pending] of Object.entries(locked.pendingAdRewards)) if (now - pending.createdAt > 3600000) delete locked.pendingAdRewards[id];
+        if (Object.keys(locked.pendingAdRewards).length >= 10) return { save: false, result: { status: 429, ok: false } };
+        const nonce = crypto.randomBytes(24).toString("hex");
+        locked.pendingAdRewards[nonce] = { placement, baseCoins: Math.max(0, Math.min(300, Math.floor(Number(body.baseCoins) || 0))), createdAt: now };
+        return { save: true, result: { status: 200, ok: true, userId: locked.playerId, customData: nonce } };
+      });
+      return sendJson(res, outcome.status, outcome);
     }
 
     // 15. Google AdMob Rewarded Ad Credit (Atomic row-locked — Gameplay Points Only)
     if (req.method === "POST" && pathname === "/api/ads/reward") {
-      const body = await readJsonBody(req);
-      const placement = String(body.placement || "post_match_bonus").trim().toLowerCase();
-      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
-        normalizePlayer(locked);
-        const todayDay = Math.floor(Date.now() / 86400000);
-        const now = Date.now();
-        if (locked.adRewardEpochDay !== todayDay) {
-          locked.adRewardEpochDay = todayDay;
-          locked.adRewardsToday = 0;
-        }
-        if (locked.adRewardsToday >= 15) {
-          return { save: false, result: { status: 429, body: { ok: false, error: "Daily ad reward limit reached (15/day)", profile: locked } } };
-        }
-        const cooldownMs = placement === "campaign_revive" ? 15000 : 25000;
-        if (locked.lastAdRewardAt && (now - locked.lastAdRewardAt) < cooldownMs) {
-          return { save: false, result: { status: 429, body: { ok: false, error: "Please wait before claiming another ad reward", profile: locked } } };
-        }
-        const rawBase = Math.floor(Number(body.baseCoins) || 0);
-        let coinsEarned = 100;
-        let gemsEarned = 0;
-        let reviveGranted = false;
-        if (placement === "bonus_gems") {
-          coinsEarned = 0;
-          gemsEarned = 2;
-        } else if (placement === "double_match_coins") {
-          coinsEarned = Math.max(100, Math.min(300, rawBase || 100));
-        } else if (placement === "campaign_revive") {
-          coinsEarned = 0;
-          reviveGranted = true;
-        } else if (placement === "upgrade_shortfall") {
-          coinsEarned = 100;
-        }
-        locked.coins += coinsEarned;
-        locked.gems += gemsEarned;
-        locked.adRewardsToday += 1;
-        locked.lastAdRewardAt = now;
-        return {
-          save: true,
-          result: {
-            status: 200,
-            body: {
-              ok: true,
-              placement,
-              coinsEarned,
-              gemsEarned,
-              reviveGranted,
-              remainingToday: Math.max(0, 15 - locked.adRewardsToday),
-              profile: locked
-            }
-          }
-        };
-      });
-      if (!outcome) return sendJson(res, 404, { ok: false, error: "Player not found" });
-      return sendJson(res, outcome.status, outcome.body);
+      await readJsonBody(req);
+      return sendJson(res, 409, { ok: false, code: "SSV_REQUIRED", error: "Reward requires a verified AdMob callback", coinsEarned: 0, gemsEarned: 0 });
     }
 
     // 16. Complete Gurukul Onboarding Trial (One-Time +150 Swarna Mudras, Atomic Row-Locked)
@@ -1113,7 +898,7 @@ const server = http.createServer(async (req, res) => {
 
       const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
         normalizePlayer(locked);
-        const unlocked = locked.highestUnlockedStage >= spec.unlockLevel || Number(locked.astraInventory[astraId] || 0) > 0;
+        const unlocked = STARTER_ASTRA_IDS.has(astraId) || locked.highestUnlockedStage >= spec.unlockLevel;
         if (!unlocked) {
           return { save: false, result: { status: 403, body: { ok: false, error: `Unlocks at Stage ${spec.unlockLevel}` } } };
         }
@@ -1249,7 +1034,7 @@ wss.on("connection", (ws, req) => {
   }
   // Reject 3rd player trying to hijack an active 2-player room
   const otherRole = role === "host" ? "join" : "host";
-  if (room[role] && room[role] !== ws && room[role].readyState === 1 && room[otherRole] && room[otherRole].readyState === 1) {
+  if (security.occupiedRole(room, role)) {
     try { ws.send(JSON.stringify({ type: "error", error: "Room is already full" })); } catch (_) {}
     ws.close(1008, "Room full");
     return;
@@ -1358,7 +1143,7 @@ wss.on("close", () => { clearInterval(wsHeartbeat); clearInterval(mmSweep); });
 async function startServer() {
   const storageMode = await dbStore.initDb();
   server.listen(PORT, "0.0.0.0", () => {
-    console.log(`[Kurukshetra API + P2P Relay] Running on http://0.0.0.0:${PORT} (WebSocket at /ws | Storage: ${storageMode} | Monetization: ${MONETIZATION_MODE})`);
+    console.log(`[Kurukshetra API + P2P Relay] Running on http://0.0.0.0:${server.address().port} (WebSocket at /ws | Storage: ${storageMode} | Monetization: ${MONETIZATION_MODE})`);
     console.log(`[Kurukshetra API] Campaign Stages: ${catalog.CAMPAIGN_LEVELS.length} | Shop Astras: ${catalog.ASTRA_SHOP.length}`);
   });
 }

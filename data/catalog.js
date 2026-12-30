@@ -45,38 +45,258 @@ const CAMPAIGN_LEVELS = [
 
 // Consumable Astra Shop Catalog (all 28 non-normal Astras; "normal" is always free & unlimited)
 const ASTRA_SHOP = [
-  // Starter Elemental (Lv 1-3)
-  { id: "parjanya",      name: "Parjanyastra",       tier: "Starter",    unlockLevel: 1,  coinPrice: 100,  bundle3Price: 255,  maxCarry: 8 },
-  { id: "agni",          name: "Agni Astra",         tier: "Starter",    unlockLevel: 1,  coinPrice: 150,  bundle3Price: 380,  maxCarry: 8 },
-  { id: "varuna",        name: "Varunastra",         tier: "Starter",    unlockLevel: 1,  coinPrice: 150,  bundle3Price: 380,  maxCarry: 8 },
-  { id: "bhauma",        name: "Bhaumastra",         tier: "Starter",    unlockLevel: 2,  coinPrice: 180,  bundle3Price: 460,  maxCarry: 8 },
-  { id: "vayu",          name: "Vayavyastra",        tier: "Starter",    unlockLevel: 2,  coinPrice: 220,  bundle3Price: 560,  maxCarry: 6 },
-  // Mid Tactical & Elemental (Lv 4-12)
-  { id: "parvata",       name: "Parvatastra",        tier: "Yoddha",     unlockLevel: 3,  coinPrice: 260,  bundle3Price: 660,  maxCarry: 6 },
-  { id: "sammohana",     name: "Sammohanastra",      tier: "Yoddha",     unlockLevel: 5,  coinPrice: 280,  bundle3Price: 715,  maxCarry: 6 },
-  { id: "tvashtra",      name: "Tvashtrastra",       tier: "Yoddha",     unlockLevel: 6,  coinPrice: 300,  bundle3Price: 765,  maxCarry: 6 },
-  { id: "indra",         name: "Indrastra",          tier: "Yoddha",     unlockLevel: 7,  coinPrice: 340,  bundle3Price: 865,  maxCarry: 5 },
-  { id: "naga",          name: "Nagastra",           tier: "Yoddha",     unlockLevel: 4,  coinPrice: 360,  bundle3Price: 920,  maxCarry: 5 },
-  { id: "pramohana",     name: "Pramohanastra",      tier: "Yoddha",     unlockLevel: 9,  coinPrice: 380,  bundle3Price: 970,  maxCarry: 5 },
-  { id: "shabdabhedi",   name: "Shabdabhedi Baan",   tier: "Yoddha",     unlockLevel: 10, coinPrice: 420,  bundle3Price: 1070, maxCarry: 5 },
-  { id: "mohini",        name: "Mohinastra",         tier: "Yoddha",     unlockLevel: 6, coinPrice: 440,  bundle3Price: 1120, maxCarry: 5 },
-  { id: "garuda",        name: "Garudastra",         tier: "Yoddha",     unlockLevel: 5, coinPrice: 480,  bundle3Price: 1225, maxCarry: 5 },
-  // Advanced Maharathi (Lv 13-17)
-  { id: "chandra",       name: "Chandrahasastra",    tier: "Maharathi",  unlockLevel: 6, coinPrice: 520,  bundle3Price: 1325, maxCarry: 4 },
-  { id: "anjalika",      name: "Anjalikastra",       tier: "Maharathi",  unlockLevel: 14, coinPrice: 560,  bundle3Price: 1430, maxCarry: 4 },
-  { id: "bhargava",      name: "Bhargavastra",       tier: "Maharathi",  unlockLevel: 15, coinPrice: 620,  bundle3Price: 1580, maxCarry: 4 },
-  { id: "vajra",         name: "Vajrastra",          tier: "Maharathi",  unlockLevel: 16, coinPrice: 680,  bundle3Price: 1735, maxCarry: 4 },
-  { id: "rudra",         name: "Rudrastra",          tier: "Maharathi",  unlockLevel: 16, coinPrice: 700,  bundle3Price: 1785, maxCarry: 4 },
-  { id: "surya",         name: "Suryastra",          tier: "Maharathi",  unlockLevel: 17, coinPrice: 750,  bundle3Price: 1910, maxCarry: 4 },
-  // Rare Mahastras (Lv 18-24 — strictly limited carry 1..3 charges!)
-  { id: "yama",          name: "Yamadandastra",      tier: "Mahastra",   unlockLevel: 18, coinPrice: 950,  bundle3Price: 2420, maxCarry: 3 },
-  { id: "narayana",      name: "Narayanastra",       tier: "Mahastra",   unlockLevel: 19, coinPrice: 1200, bundle3Price: 3060, maxCarry: 3 },
-  { id: "sudarshana",    name: "Sudarshana Chakra",  tier: "Mahastra",   unlockLevel: 20, coinPrice: 1400, bundle3Price: 3570, maxCarry: 2 },
-  { id: "pashupata",     name: "Pashupatastra",      tier: "Mahastra",   unlockLevel: 21, coinPrice: 1600, bundle3Price: 4080, maxCarry: 2 },
-  { id: "brahma",        name: "Brahmastra",         tier: "Mahastra",   unlockLevel: 22, coinPrice: 1800, bundle3Price: 4590, maxCarry: 2 },
-  { id: "vaishnava",     name: "Vaishnavastra",      tier: "Mahastra",   unlockLevel: 23, coinPrice: 2100, bundle3Price: 5350, maxCarry: 1 },
-  { id: "brahmashirsha", name: "Brahmashirsha",      tier: "Mahastra",   unlockLevel: 23, coinPrice: 2200, bundle3Price: 5610, maxCarry: 1 },
-  { id: "brahmanda",     name: "Brahmandastra",      tier: "Mahastra",   unlockLevel: 24, coinPrice: 2500, bundle3Price: 6375, maxCarry: 1 }
+  {
+    "id": "agni",
+    "name": "Agni Astra",
+    "tier": "Starter",
+    "unlockLevel": 1,
+    "coinPrice": 150,
+    "bundle3Price": 380,
+    "maxCarry": 8
+  },
+  {
+    "id": "varuna",
+    "name": "Varunastra",
+    "tier": "Starter",
+    "unlockLevel": 1,
+    "coinPrice": 150,
+    "bundle3Price": 380,
+    "maxCarry": 8
+  },
+  {
+    "id": "vayu",
+    "name": "Vayavyastra",
+    "tier": "Starter",
+    "unlockLevel": 1,
+    "coinPrice": 220,
+    "bundle3Price": 560,
+    "maxCarry": 6
+  },
+  {
+    "id": "parvata",
+    "name": "Parvatastra",
+    "tier": "Starter",
+    "unlockLevel": 1,
+    "coinPrice": 260,
+    "bundle3Price": 660,
+    "maxCarry": 6
+  },
+  {
+    "id": "parjanya",
+    "name": "Parjanyastra",
+    "tier": "Yoddha",
+    "unlockLevel": 2,
+    "coinPrice": 100,
+    "bundle3Price": 255,
+    "maxCarry": 8
+  },
+  {
+    "id": "bhauma",
+    "name": "Bhaumastra",
+    "tier": "Yoddha",
+    "unlockLevel": 2,
+    "coinPrice": 180,
+    "bundle3Price": 460,
+    "maxCarry": 8
+  },
+  {
+    "id": "sammohana",
+    "name": "Sammohanastra",
+    "tier": "Yoddha",
+    "unlockLevel": 5,
+    "coinPrice": 280,
+    "bundle3Price": 715,
+    "maxCarry": 6
+  },
+  {
+    "id": "tvashtra",
+    "name": "Tvashtrastra",
+    "tier": "Yoddha",
+    "unlockLevel": 6,
+    "coinPrice": 300,
+    "bundle3Price": 765,
+    "maxCarry": 6
+  },
+  {
+    "id": "indra",
+    "name": "Indrastra",
+    "tier": "Yoddha",
+    "unlockLevel": 7,
+    "coinPrice": 340,
+    "bundle3Price": 865,
+    "maxCarry": 5
+  },
+  {
+    "id": "naga",
+    "name": "Nagastra",
+    "tier": "Yoddha",
+    "unlockLevel": 4,
+    "coinPrice": 360,
+    "bundle3Price": 920,
+    "maxCarry": 5
+  },
+  {
+    "id": "pramohana",
+    "name": "Pramohanastra",
+    "tier": "Yoddha",
+    "unlockLevel": 9,
+    "coinPrice": 380,
+    "bundle3Price": 970,
+    "maxCarry": 5
+  },
+  {
+    "id": "shabdabhedi",
+    "name": "Shabdabhedi Baan",
+    "tier": "Yoddha",
+    "unlockLevel": 10,
+    "coinPrice": 420,
+    "bundle3Price": 1070,
+    "maxCarry": 5
+  },
+  {
+    "id": "mohini",
+    "name": "Mohinastra",
+    "tier": "Yoddha",
+    "unlockLevel": 6,
+    "coinPrice": 440,
+    "bundle3Price": 1120,
+    "maxCarry": 5
+  },
+  {
+    "id": "garuda",
+    "name": "Garudastra",
+    "tier": "Yoddha",
+    "unlockLevel": 5,
+    "coinPrice": 480,
+    "bundle3Price": 1225,
+    "maxCarry": 5
+  },
+  {
+    "id": "chandra",
+    "name": "Chandrahasastra",
+    "tier": "Maharathi",
+    "unlockLevel": 6,
+    "coinPrice": 520,
+    "bundle3Price": 1325,
+    "maxCarry": 4
+  },
+  {
+    "id": "anjalika",
+    "name": "Anjalikastra",
+    "tier": "Maharathi",
+    "unlockLevel": 14,
+    "coinPrice": 560,
+    "bundle3Price": 1430,
+    "maxCarry": 4
+  },
+  {
+    "id": "bhargava",
+    "name": "Bhargavastra",
+    "tier": "Maharathi",
+    "unlockLevel": 15,
+    "coinPrice": 620,
+    "bundle3Price": 1580,
+    "maxCarry": 4
+  },
+  {
+    "id": "vajra",
+    "name": "Vajrastra",
+    "tier": "Maharathi",
+    "unlockLevel": 16,
+    "coinPrice": 680,
+    "bundle3Price": 1735,
+    "maxCarry": 4
+  },
+  {
+    "id": "rudra",
+    "name": "Rudrastra",
+    "tier": "Maharathi",
+    "unlockLevel": 16,
+    "coinPrice": 700,
+    "bundle3Price": 1785,
+    "maxCarry": 4
+  },
+  {
+    "id": "surya",
+    "name": "Suryastra",
+    "tier": "Maharathi",
+    "unlockLevel": 17,
+    "coinPrice": 750,
+    "bundle3Price": 1910,
+    "maxCarry": 4
+  },
+  {
+    "id": "yama",
+    "name": "Yamadandastra",
+    "tier": "Mahastra",
+    "unlockLevel": 18,
+    "coinPrice": 950,
+    "bundle3Price": 2420,
+    "maxCarry": 3
+  },
+  {
+    "id": "narayana",
+    "name": "Narayanastra",
+    "tier": "Mahastra",
+    "unlockLevel": 19,
+    "coinPrice": 1200,
+    "bundle3Price": 3060,
+    "maxCarry": 3
+  },
+  {
+    "id": "sudarshana",
+    "name": "Sudarshana Chakra",
+    "tier": "Mahastra",
+    "unlockLevel": 20,
+    "coinPrice": 1400,
+    "bundle3Price": 3570,
+    "maxCarry": 2
+  },
+  {
+    "id": "pashupata",
+    "name": "Pashupatastra",
+    "tier": "Mahastra",
+    "unlockLevel": 21,
+    "coinPrice": 1600,
+    "bundle3Price": 4080,
+    "maxCarry": 2
+  },
+  {
+    "id": "brahma",
+    "name": "Brahmastra",
+    "tier": "Mahastra",
+    "unlockLevel": 22,
+    "coinPrice": 1800,
+    "bundle3Price": 4590,
+    "maxCarry": 2
+  },
+  {
+    "id": "vaishnava",
+    "name": "Vaishnavastra",
+    "tier": "Mahastra",
+    "unlockLevel": 23,
+    "coinPrice": 2100,
+    "bundle3Price": 5350,
+    "maxCarry": 1
+  },
+  {
+    "id": "brahmashirsha",
+    "name": "Brahmashirsha",
+    "tier": "Mahastra",
+    "unlockLevel": 23,
+    "coinPrice": 2200,
+    "bundle3Price": 5610,
+    "maxCarry": 1
+  },
+  {
+    "id": "brahmanda",
+    "name": "Brahmandastra",
+    "tier": "Mahastra",
+    "unlockLevel": 24,
+    "coinPrice": 2500,
+    "bundle3Price": 6375,
+    "maxCarry": 1
+  }
 ];
 
 const HERO_SHOP = [

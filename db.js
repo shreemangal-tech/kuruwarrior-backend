@@ -15,6 +15,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const security = require("./security");
 
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, "data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
@@ -206,17 +207,7 @@ async function initDb() {
         for (const p of playerEntries) {
           if (p && p.playerId) await savePlayer(p);
         }
-        const now = Date.now();
-        for (const [tok, pid] of Object.entries(legacy.tokens || {})) {
-          if (tok && pid && legacy.players[pid]) {
-            await pool.query(
-              `INSERT INTO auth_tokens (token, player_id, created_at)
-               VALUES ($1, $2, $3)
-               ON CONFLICT (token) DO NOTHING`,
-              [tok, pid, now]
-            );
-          }
-        }
+        // Legacy bearer tokens were issued without ownership proof. Do not migrate them.
         console.log("[DB] Legacy db.json migration to PostgreSQL complete.");
       }
     }
@@ -263,16 +254,57 @@ async function getPlayerByToken(token) {
       `SELECT p.profile_json
        FROM auth_tokens t
        JOIN players p ON p.player_id = t.player_id
-       WHERE t.token = $1`,
-      [token]
+       WHERE t.token = $1 AND t.created_at >= $2`,
+      [token, Date.now() - security.TOKEN_TTL_MS]
     );
     if (res.rows.length === 0) return null;
     const prof = res.rows[0].profile_json;
-    return typeof prof === "string" ? JSON.parse(prof) : prof;
+    const player = typeof prof === "string" ? JSON.parse(prof) : prof;
+    return player.guestCredentialHash ? player : null;
   }
-  const pid = memDb.tokens[token];
-  if (pid && memDb.players[pid]) return memDb.players[pid];
+  const record = memDb.tokens[token];
+  if (record && typeof record === "object" && record.createdAt >= Date.now() - security.TOKEN_TTL_MS) {
+    const player = memDb.players[record.playerId];
+    if (player?.guestCredentialHash) return player;
+  }
   return null;
+}
+
+async function registerGuest(playerId, playerName, secret, createPlayer) {
+  const hash = security.credentialHash(secret);
+  if (!hash) return null;
+  if (mode === "postgresql") {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [playerId]);
+      const found = await client.query("SELECT profile_json FROM players WHERE player_id = $1 FOR UPDATE", [playerId]);
+      const raw = found.rows[0]?.profile_json;
+      const existing = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (existing && !security.validCredential(existing, secret)) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      const player = existing || createPlayer(playerId, playerName);
+      player.guestCredentialHash = hash;
+      player.playerName = playerName;
+      await upsertPlayerWithRunner(client, player);
+      await client.query("COMMIT");
+      return { player, isNew: !existing };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  }
+  return withMemoryLock(playerId, async () => {
+    const existing = await getPlayerById(playerId);
+    if (existing && !security.validCredential(existing, secret)) return null;
+    const player = existing || createPlayer(playerId, playerName);
+    player.guestCredentialHash = hash;
+    player.playerName = playerName;
+    await savePlayer(player);
+    return { player, isNew: !existing };
+  });
 }
 
 async function savePlayer(player) {
@@ -357,12 +389,12 @@ async function createToken(playerId) {
   }
 
   const existingTokens = Object.entries(memDb.tokens)
-    .filter(([, pid]) => pid === playerId)
+    .filter(([, record]) => record === playerId || record?.playerId === playerId)
     .map(([tok]) => tok);
   while (existingTokens.length >= 3) {
     delete memDb.tokens[existingTokens.shift()];
   }
-  memDb.tokens[token] = playerId;
+  memDb.tokens[token] = { playerId, createdAt: now };
   saveJsonFallback();
   return token;
 }
@@ -425,6 +457,7 @@ async function closeDb() {
 }
 
 module.exports = {
+  registerGuest,
   initDb,
   getStorageMode,
   pingDb,
