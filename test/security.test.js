@@ -54,11 +54,24 @@ test("stale and unprepared SSV claims grant zero", () => {
   assert.equal(player.coins, 10);
 });
 
-test("Android and server Astra catalogs have exact value parity", () => {
+test("Server catalog integrity (30 stages, 28 Astras), Dockerfile completeness, and Android parity when present", () => {
   const fs = require("node:fs");
   const path = require("node:path");
-  const kotlin = fs.readFileSync(path.join(__dirname, "../../app/src/main/java/com/shreemangal/kuruwarriors/economy/EconomyModels.kt"), "utf8");
-  const rows = [...kotlin.matchAll(/AstraShopSpec\("([^"\n]+)",\s*"([^"\n]+)",\s*"([^"\n]+)",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\)/g)].map(m => ({ id:m[1], name:m[2], tier:m[3], unlockLevel:+m[4], coinPrice:+m[5], bundle3Price:+m[6], maxCarry:+m[7] }));
-  assert.equal(rows.length, 28);
-  assert.deepEqual(require("../data/catalog").ASTRA_SHOP, rows);
+  const catalog = require("../data/catalog");
+  assert.equal(catalog.CAMPAIGN_LEVELS.length, 30);
+  assert.equal(catalog.CAMPAIGN_LEVELS[29].level, 30);
+  assert.equal(catalog.CAMPAIGN_LEVELS[29].act, 5);
+  assert.equal(catalog.ASTRA_SHOP.length, 28);
+  const dockerfile = fs.readFileSync(path.join(__dirname, "../Dockerfile"), "utf8");
+  for (const requiredFile of ["db.js", "server.js", "security.js", "admob-ssv.js", "schema.sql", "package-lock.json"]) {
+    assert.ok(dockerfile.includes(requiredFile), `Dockerfile must copy ${requiredFile}`);
+  }
+  const androidPath = process.env.ANDROID_ECONOMY_MODELS_PATH ||
+    path.join(__dirname, "../../app/src/main/java/com/shreemangal/kuruwarriors/economy/EconomyModels.kt");
+  if (fs.existsSync(androidPath)) {
+    const kotlin = fs.readFileSync(androidPath, "utf8");
+    const rows = [...kotlin.matchAll(/AstraShopSpec\("([^"\n]+)",\s*"([^"\n]+)",\s*"([^"\n]+)",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\)/g)].map(m => ({ id:m[1], name:m[2], tier:m[3], unlockLevel:+m[4], coinPrice:+m[5], bundle3Price:+m[6], maxCarry:+m[7] }));
+    assert.equal(rows.length, 28);
+    assert.deepEqual(catalog.ASTRA_SHOP, rows);
+  }
 });

@@ -13,7 +13,7 @@ function validCredential(player, secret) {
     crypto.timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(player.guestCredentialHash, "hex")));
 }
 function publicJson(_key, value) {
-  if (["guestCredentialHash", "offlineSnapshot", "pendingAdRewards", "adTransactions"].includes(_key)) return undefined;
+  if (["guestCredentialHash", "offlineSnapshot", "pendingAdRewards", "adTransactions", "activeMatchSessions"].includes(_key)) return undefined;
   return value;
 }
 function publicLeaderboard(rows) {

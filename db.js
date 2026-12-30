@@ -52,13 +52,14 @@ function computeTotalStars(player) {
 
 function shouldUseSsl(connStr) {
   const modeEnv = String(process.env.PGSSLMODE || "").toLowerCase();
+  const rejectUnauth = String(process.env.PGSSL_REJECT_UNAUTHORIZED || "true").toLowerCase() !== "false";
   if (modeEnv === "disable" || modeEnv === "false") return false;
-  if (modeEnv === "require" || modeEnv === "true") return { rejectUnauthorized: false };
+  if (modeEnv === "require" || modeEnv === "true") return { rejectUnauthorized: rejectUnauth };
   const lower = connStr.toLowerCase();
   if (lower.includes("railway.internal") || lower.includes("localhost") || lower.includes("127.0.0.1")) {
     return false;
   }
-  return { rejectUnauthorized: false };
+  return { rejectUnauthorized: rejectUnauth };
 }
 
 function loadJsonFallback() {
@@ -77,10 +78,11 @@ function loadJsonFallback() {
   return { players: {}, tokens: {} };
 }
 
+let tmpWriteSeq = 0;
 function saveJsonFallback() {
   try {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = DB_FILE + ".tmp";
+    const tmp = `${DB_FILE}.${process.pid}.${++tmpWriteSeq}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(memDb, null, 2), "utf8");
     fs.renameSync(tmp, DB_FILE);
   } catch (err) {
@@ -109,12 +111,12 @@ async function upsertPlayerWithRunner(runner, player) {
     [
       player.playerId,
       String(player.playerName || "Yoddha").slice(0, 24),
-      Math.max(0, Math.floor(Number(player.coins || 0))),
-      Math.max(0, Math.floor(Number(player.gems || 0))),
-      Math.max(0, Math.floor(Number(player.xp || 0))),
-      Math.max(1, Math.floor(Number(player.yoddhaRank || 1))),
-      Math.max(1, Math.floor(Number(player.highestUnlockedStage || 1))),
-      totalStars,
+      Math.max(0, Math.min(2147483647, Math.floor(Number(player.coins || 0)))),
+      Math.max(0, Math.min(2147483647, Math.floor(Number(player.gems || 0)))),
+      Math.max(0, Math.min(2147483647, Math.floor(Number(player.xp || 0)))),
+      Math.max(1, Math.min(2147483647, Math.floor(Number(player.yoddhaRank || 1)))),
+      Math.max(1, Math.min(2147483647, Math.floor(Number(player.highestUnlockedStage || 1)))),
+      Math.max(0, Math.min(2147483647, totalStars)),
       JSON.stringify(player),
       Math.floor(Number(player.updatedAt || Date.now()))
     ]
@@ -376,20 +378,28 @@ async function createToken(playerId) {
     );
     await pool.query(
       `DELETE FROM auth_tokens
-       WHERE player_id = $1
-         AND token NOT IN (
-           SELECT token FROM auth_tokens
-           WHERE player_id = $1
-           ORDER BY created_at DESC
-           LIMIT 3
-         )`,
-      [playerId]
+       WHERE created_at < $2
+          OR (player_id = $1
+              AND token NOT IN (
+                SELECT token FROM auth_tokens
+                WHERE player_id = $1
+                ORDER BY created_at DESC
+                LIMIT 3
+              ))`,
+      [playerId, now - security.TOKEN_TTL_MS]
     );
     return token;
   }
 
+  const cutoff = now - security.TOKEN_TTL_MS;
+  for (const [tok, record] of Object.entries(memDb.tokens)) {
+    if (!record || typeof record !== "object" || (record.createdAt || 0) < cutoff) {
+      delete memDb.tokens[tok];
+    }
+  }
   const existingTokens = Object.entries(memDb.tokens)
-    .filter(([, record]) => record === playerId || record?.playerId === playerId)
+    .filter(([, record]) => record && record.playerId === playerId)
+    .sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0))
     .map(([tok]) => tok);
   while (existingTokens.length >= 3) {
     delete memDb.tokens[existingTokens.shift()];

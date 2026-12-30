@@ -85,4 +85,24 @@ test("isolated HTTP guest auth, wallet integrity and room privacy", { timeout: 2
   const stats = await call("/api/rooms/stats");
   assert.equal(stats.body.activeRooms, 1);
   assert.equal(JSON.stringify(stats.body).includes("ABCDE"), false);
+  // Verified 30-stage health + server-issued matchToken progression + single-use replay rejection + hero stage lock
+  const health = await call("/health");
+  assert.equal(health.status, 200);
+  assert.equal(health.body.campaignLevels, 30);
+  const lockedHero = await call("/api/shop/unlock-hero", { heroId: "bhishma", useGems: false }, token);
+  assert.equal(lockedHero.status, 403);
+  const lockedStageStart = await call("/api/match/start", { mode: "campaign", stage: 5 }, token);
+  assert.equal(lockedStageStart.status, 403);
+  const startRes = await call("/api/match/start", { mode: "campaign", stage: 1 }, token);
+  assert.equal(startRes.status, 200);
+  assert.ok(startRes.body.matchToken);
+  const completeRes = await call("/api/campaign/complete", { matchToken: startRes.body.matchToken, stage: 1, victory: true, hpRatio: 0.9, headshots: 2, astrasInvoked: 3 }, token);
+  assert.equal(completeRes.status, 200);
+  assert.equal(completeRes.body.stars, 3);
+  assert.equal(completeRes.body.profile.highestUnlockedStage, 2);
+  assert.equal(completeRes.body.profile.activeMatchSessions, undefined);
+  // Single-use replay must be rejected with 409
+  const replayRes = await call("/api/campaign/complete", { matchToken: startRes.body.matchToken, stage: 1, victory: true, hpRatio: 0.9 }, token);
+  assert.equal(replayRes.status, 409);
+
 });

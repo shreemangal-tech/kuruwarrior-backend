@@ -1,5 +1,11 @@
 # Backend audit remediation
 
+## Current match-session behavior
+
+The latest implementation adds `/api/match/start` and accepts campaign, quick-duel, and Matsya reward submissions with an owned, unexpired, single-use match token. The earlier statement below that these endpoints always return 409 is superseded: submissions without a valid session still return 409, while valid sessions permit payouts. Tokens do not prove that gameplay occurred or validate client-reported victory, score, health, or combat statistics. Independent gameplay validation remains necessary before treating these payouts as verified results.
+
+The Docker image now includes the security and AdMob verification modules and installs dependencies with `npm ci`. The lockfile includes PostgreSQL and matches package version 4.0.0. Local tests do not establish production PostgreSQL or live AdMob readiness.
+
 ## Implemented
 
 - Guest login requires a persisted, random installation credential. Only its SHA-256 digest is stored server-side; the digest is excluded from API responses. Registration is serialized, including PostgreSQL registration across instances.
