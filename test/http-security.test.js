@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-test("isolated HTTP guest auth, V47.18 finite Astra/Normal/Bow economy, wallet integrity and room privacy", { timeout: 20000 }, async (t) => {
+test("isolated HTTP guest auth, V4.8.3 finite Astra/Normal/Bow economy, wallet integrity and room privacy", { timeout: 20000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kuru-backend-test-"));
   const child = spawn(process.execPath, [path.join(__dirname, "../server.js")], {
     env: { ...process.env, PORT: "0", DATABASE_URL: "", DATA_DIR: dir, ADMOB_REWARDED_AD_UNIT_IDS: "" },
@@ -43,10 +43,10 @@ test("isolated HTTP guest auth, V47.18 finite Astra/Normal/Bow economy, wallet i
   assert.equal((await call("/api/player/profile", null, null, { "X-Device-Id": id })).status, 401);
   assert.equal((await call("/api/auth/guest", credentials)).status, 200);
 
-  // V47.18 Catalog & Version checks
+  // V4.8.3 Catalog & Version checks
   const ver = await call("/api/app/version?versionCode=487");
-  assert.equal(ver.body.latestVersionCode, 488);
-  assert.equal(ver.body.latestVersionName, "4.7.18");
+  assert.equal(ver.body.latestVersionCode, 496);
+  assert.equal(ver.body.latestVersionName, "4.8.3");
   const cat = await call("/api/shop/catalog");
   assert.equal(cat.body.astras.length, 28);
   assert.equal(cat.body.bows.length, 10);
@@ -61,14 +61,14 @@ test("isolated HTTP guest auth, V47.18 finite Astra/Normal/Bow economy, wallet i
   assert.equal(consumedNormal.body.unlimited, true);
   const boughtParjanya = await call("/api/shop/buy-astra", { astraId: "parjanya", qty: 1 }, token);
   assert.equal(boughtParjanya.status, 200);
-  assert.equal(boughtParjanya.body.bought.cost, 65);
+  assert.equal(boughtParjanya.body.bought.cost, 90);
   assert.equal(boughtParjanya.body.bought.newStock, 1);
   const upgradedNormal = await call("/api/shop/upgrade-astra", { astraId: "normal" }, token);
   assert.equal(upgradedNormal.status, 200);
   assert.equal(upgradedNormal.body.newLevel, 2);
   assert.equal(upgradedNormal.body.cost, 100);
 
-  // V47.18: 1-tap bow equip
+  // V4.8.3: 1-tap bow equip
   const equipBow = await call("/api/shop/equip-gear", { gearId: "shringa_bow" }, token);
   assert.equal(equipBow.status, 200);
   assert.equal(equipBow.body.profile.customHero.bowId, "shringa_bow");
@@ -81,13 +81,33 @@ test("isolated HTTP guest auth, V47.18 finite Astra/Normal/Bow economy, wallet i
   assert.equal((await call("/api/rooms/stats")).body.rooms, undefined);
   await call("/api/player/sync", { coins: 5000000, gems: 100000, trophies: 50000, stageStars: { "24": 3 } }, token);
   const profile = (await call("/api/player/profile", null, token)).body.profile;
-  assert.equal(profile.coins, 350 - 65 - 100);
+  assert.equal(profile.coins, 350 - 90 - 100);
+  // V47.19: Brahmandastra requires 50,000 coins or 80 Divya Gems (rejected for new player)
+  assert.equal((await call("/api/shop/buy-astra", { astraId: "brahmanda", qty: 1 }, token)).status, 403);
+  assert.equal((await call("/api/shop/buy-astra", { astraId: "brahmanda", useGems: true }, token)).status, 403);
+  // V47.19: Yamadandastra costs 15 Divya Gems (verified on fresh guest with 15 starter gems)
+  const guest2 = await call("/api/auth/guest", { deviceId: "dev_v4719_gem_test_0001", playerName: "GemTester", installationCredential: "c".repeat(64) });
+  assert.equal(guest2.status, 200);
+  const gemBuy = await call("/api/shop/buy-astra", { astraId: "yama", useGems: true }, guest2.body.token);
+  assert.equal(gemBuy.status, 200);
+  assert.equal(gemBuy.body.bought.gemCost, 15);
+  assert.equal(gemBuy.body.profile.astraInventory.yama, 1);
   assert.equal(profile.trophies, 0);
   for (const route of ["/api/battle/quick-duel", "/api/battle/matsya", "/api/campaign/complete", "/api/ads/reward"]) {
     assert.equal((await call(route, { victory: true, isRankedPvp: true, score: 25000 }, token)).status, 409);
   }
   assert.equal((await call("/api/ads/prepare", { placement: "astra_refill" }, token)).status, 503);
   assert.equal((await call("/api/ads/ssv?signature=forged&key_id=1")).status, 503);
+
+  // Unrecognized IDs and wrong boolean types must not corrupt the wallet.
+  for (const badId of ["constructor", "__proto__", "toString"]) {
+    for (const [route, field] of [["buy-astra", "astraId"], ["unlock-hero", "heroId"], ["upgrade", "upgradeId"]]) {
+      assert.equal((await call("/api/shop/" + route, { [field]: badId }, token)).status, 404);
+    }
+    assert.equal((await call("/api/missions/claim", { missionId: badId }, token)).status, 404);
+  }
+  assert.equal((await call("/api/shop/buy-astra", { astraId: "agni", useGems: "false" }, token)).status, 400);
+  assert.equal((await call("/api/player/profile", null, token)).body.profile.coins, profile.coins);
 
   // Daily Claim grants actual finite Agni Astra stock
   const claims = await Promise.all(Array.from({ length: 8 }, () => call("/api/daily/claim", {}, token)));

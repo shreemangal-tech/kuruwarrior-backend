@@ -61,7 +61,7 @@ test("stale and unprepared SSV claims grant zero", () => {
   assert.equal(player.coins, 10);
 });
 
-test("Android and server Astra & Bow catalogs have exact V47.18 value parity", () => {
+test("Android and server Astra & Bow catalogs have matching prices and effective campaign unlocks", () => {
   const fs = require("node:fs");
   const path = require("node:path");
   const candidates = [
@@ -71,9 +71,10 @@ test("Android and server Astra & Bow catalogs have exact V47.18 value parity", (
   const ktPath = candidates.find(p => fs.existsSync(p));
   if (!ktPath) return; // Skip cross-repo parity check when deployed standalone on Railway
   const kotlin = fs.readFileSync(ktPath, "utf8");
-  const rows = [...kotlin.matchAll(/AstraShopSpec\("([^"\n]+)",\s*"([^"\n]+)",\s*"([^"\n]+)",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\)/g)].map(m => ({ id:m[1], name:m[2], tier:m[3], unlockLevel:+m[4], coinPrice:+m[5], bundle3Price:+m[6], maxCarry:+m[7] }));
+  const rows = [...kotlin.matchAll(/AstraShopSpec\("([^"\n]+)",\s*"([^"\n]+)",\s*"([^"\n]+)",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+))?\)/g)].map(m => ({ id:m[1], name:m[2], tier:m[3], unlockLevel:+m[4], coinPrice:+m[5], bundle3Price:+m[6], maxCarry:+m[7], gemPrice:m[8] ? +m[8] : 0 }));
   assert.equal(rows.length, 28);
-  assert.deepEqual(require("../data/catalog").ASTRA_SHOP, rows);
+  const milestones = require("../data/catalog").MAHASTRA_UNLOCK_STAGE;
+  assert.deepEqual(require("../data/catalog").ASTRA_SHOP, rows.map(row => ({ ...row, unlockLevel: milestones[row.id] || row.unlockLevel })));
   assert.equal(require("../data/catalog").CUSTOM_GEAR_BOWS.length, 10);
   assert.deepEqual(Object.keys(require("../data/catalog").STARTER_INVENTORY).sort(), ["agni", "naga", "parvata", "varuna", "vayu"]);
 });

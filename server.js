@@ -123,6 +123,7 @@ function tryMatchmakeQueue() {
       }
     }
     if (bestIdx !== -1) {
+      if (p2pRooms.size >= MAX_P2P_ROOMS) break;
       const b = matchmakingQueue[bestIdx];
       // Atomic state transition before removing from queue or sending packets
       a.state = "MATCHED_HUMAN";
@@ -151,6 +152,8 @@ function tryMatchmakeQueue() {
       b.ws.roomCode = code;
       b.ws.role = "join";
       b.ws.inMatchmake = false;
+      issueRoomSession(a.ws, room, "host");
+      issueRoomSession(b.ws, room, "join");
 
       const hostPayload = {
         type: "matched",
@@ -208,13 +211,13 @@ const REAL_MONEY_IAP_ENABLED = false;
 // --- Game Version & Maintenance Control (configurable via Railway Environment Variables) ---
 const APP_VERSION_CONFIG = {
   minVersionCode: Math.max(1, Number(process.env.MIN_VERSION_CODE || 400)),
-  latestVersionCode: Math.max(1, Number(process.env.LATEST_VERSION_CODE || 488)),
-  latestVersionName: String(process.env.LATEST_VERSION_NAME || "4.7.18").trim(),
+  latestVersionCode: Math.max(1, Number(process.env.LATEST_VERSION_CODE || 496)),
+  latestVersionName: String(process.env.LATEST_VERSION_NAME || "4.8.3").trim(),
   playStoreUrl: String(
     process.env.PLAY_STORE_URL || "https://play.google.com/store/apps/details?id=com.shreemangal.kuruwarriors"
   ).trim(),
   changelog: String(
-    process.env.UPDATE_CHANGELOG || "V47.18: Unified Armory & Warrior hub, Zero-Scroll Landscape UI, Dedicated Bows Tab + Auto-Equip, Starter-5 Finite Astra Economy, Normal Arrow Lv 1-5 Upgrades, Out-of-Stock Quick-Refill & +120 Free Coin Ads."
+    process.env.UPDATE_CHANGELOG || "V48.0: 5-Campaign 250-Stage Mahabharata Saga (C1 Bhishma 30, C2 Drona 35, C3 Karna 40, C4 Shalya 45, C5 Shatayuddha 100 Mahastra Trials), Cinematic EN/HI Story Dialogues & Mahastra Bestowals, Visible Main-Screen Yoddha Level & Armory Polish."
   ).trim(),
   maintenanceMode: String(process.env.MAINTENANCE_MODE || "false").toLowerCase() === "true",
   maintenanceMessage: String(
@@ -383,6 +386,12 @@ function normalizePlayer(p) {
     p.astraLevels[aid] = Number.isFinite(n) ? Math.max(1, Math.min(5, Math.floor(n))) : 1;
   }
   return p;
+}
+
+function isAstraUnlocked(player, spec) {
+  const milestone = catalog.MAHASTRA_UNLOCK_STAGE[spec.id];
+  if (milestone) return (player.stageStars[milestone] || 0) > 0 || player.highestUnlockedStage > milestone || (player.astraInventory[spec.id] || 0) > 0;
+  return player.highestUnlockedStage >= spec.unlockLevel;
 }
 
 function computeRankFromXp(xp) {
@@ -652,12 +661,14 @@ const server = http.createServer(async (req, res) => {
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
 
       const astraId = String(body.astraId || "");
-      const qty = Number(body.qty) === 3 ? 3 : 1;
-      const spec = ASTRA_MAP[astraId];
+      if (body.useGems !== undefined && typeof body.useGems !== "boolean") return reply(400, { ok: false, error: "useGems must be a boolean" });
+      const useGems = body.useGems === true;
+      const qty = useGems ? 1 : (Number(body.qty) === 3 ? 3 : 1);
+      const spec = Object.prototype.hasOwnProperty.call(ASTRA_MAP, astraId) ? ASTRA_MAP[astraId] : null;
       if (!spec) return reply(404, { ok: false, error: "Unknown Astra" });
 
-      // V47.16+: All 28 Astras are finite consumables purchasable with Swarna Mudras.
-      if (player.highestUnlockedStage < spec.unlockLevel) {
+      // V47.19: All 28 Astras are finite consumables; Supreme Mahastras also support Divya Gems (useGems: true).
+      if (!isAstraUnlocked(player, spec)) {
         return reply(403, {
           ok: false,
           error: `Unlocks at Campaign Level ${spec.unlockLevel}`
@@ -669,6 +680,23 @@ const server = http.createServer(async (req, res) => {
         return reply(400, {
           ok: false,
           error: `Max carry reached (${owned}/${spec.maxCarry})`
+        });
+      }
+
+      if (useGems) {
+        if (!spec.gemPrice || spec.gemPrice <= 0) {
+          return reply(400, { ok: false, error: `${spec.name} is purchased with Swarna Mudras.` });
+        }
+        if (player.gems < spec.gemPrice) {
+          return reply(400, { ok: false, error: `Need ${spec.gemPrice} Divya Gems (have ${player.gems})` });
+        }
+        player.gems -= spec.gemPrice;
+        player.astraInventory[astraId] = owned + 1;
+        player.updatedAt = Date.now();
+        return reply(200, {
+          ok: true,
+          bought: { astraId, qty: 1, gemCost: spec.gemPrice, newStock: player.astraInventory[astraId] },
+          profile: player
         });
       }
 
@@ -684,7 +712,6 @@ const server = http.createServer(async (req, res) => {
       player.coins -= price;
       player.astraInventory[astraId] = owned + actualQty;
       player.updatedAt = Date.now();
-
 
       return reply(200, {
         ok: true,
@@ -740,12 +767,13 @@ const server = http.createServer(async (req, res) => {
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
 
       const heroId = String(body.heroId || "");
-      const spec = HERO_MAP[heroId];
+      const spec = Object.prototype.hasOwnProperty.call(HERO_MAP, heroId) ? HERO_MAP[heroId] : null;
       if (!spec) return reply(404, { ok: false, error: "Unknown Hero" });
       if (player.unlockedHeroes.includes(heroId)) {
         return reply(200, { ok: true, alreadyUnlocked: true, profile: player });
       }
-      const useGems = Boolean(body.useGems);
+      if (body.useGems !== undefined && typeof body.useGems !== "boolean") return reply(400, { ok: false, error: "useGems must be a boolean" });
+      const useGems = body.useGems === true;
       if (useGems) {
         if (player.gems < spec.gemPrice) {
           return reply(400, { ok: false, error: `Need ${spec.gemPrice} Divya Ratna` });
@@ -773,7 +801,7 @@ const server = http.createServer(async (req, res) => {
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
 
       const upgradeId = String(body.upgradeId || "");
-      const spec = UPGRADE_MAP[upgradeId];
+      const spec = Object.prototype.hasOwnProperty.call(UPGRADE_MAP, upgradeId) ? UPGRADE_MAP[upgradeId] : null;
       if (!spec) return reply(404, { ok: false, error: "Unknown Upgrade" });
       const curLv = Number(player.upgrades[upgradeId] || 0);
       if (curLv >= spec.maxLevel) {
@@ -813,7 +841,7 @@ const server = http.createServer(async (req, res) => {
       player.coins += reward.coins;
       player.gems += reward.gems;
       // V47.16+: All 28 Astras are finite consumables; grant actual stock (or coin overflow if at maxCarry).
-      if (rewardSpec && rewardSpec.unlockLevel <= player.highestUnlockedStage) {
+      if (rewardSpec && isAstraUnlocked(player, rewardSpec)) {
         const cur = Number(player.astraInventory[reward.astraId] || 0);
         const cap = rewardSpec.maxCarry || 20;
         const addQty = Math.min(reward.qty, Math.max(0, cap - cur));
@@ -845,7 +873,7 @@ const server = http.createServer(async (req, res) => {
       player.pendingChests -= 1;
       const coins = isSwarna ? (220 + Math.floor(Math.random() * 120)) : (130 + Math.floor(Math.random() * 75));
       const gems = isSwarna ? (5 + Math.floor(Math.random() * 4)) : (2 + Math.floor(Math.random() * 3));
-      const pool = catalog.ASTRA_SHOP.filter((a) => a.unlockLevel <= player.highestUnlockedStage);
+      const pool = catalog.ASTRA_SHOP.filter((a) => isAstraUnlocked(player, a));
       const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
       const qty = pick ? Math.min(isSwarna ? 2 : 1, Math.max(0, pick.maxCarry - (player.astraInventory[pick.id] || 0))) : 0;
       if (pick) player.astraInventory[pick.id] = (player.astraInventory[pick.id] || 0) + qty;
@@ -883,7 +911,7 @@ const server = http.createServer(async (req, res) => {
         headshot_3: { need: 3, have: player.missionHeadshots || 0, coins: 120, gems: 0 },
         astra_3: { need: 3, have: player.missionAstras || 0, coins: 0, gems: 4 }
       };
-      const m = missions[missionId];
+      const m = Object.prototype.hasOwnProperty.call(missions, missionId) ? missions[missionId] : null;
       if (!m) return reply(404, { ok: false, error: "Unknown mission" });
       player.claimedMissions = player.claimedMissions || [];
       if (player.claimedMissions.includes(missionId)) {
@@ -912,7 +940,7 @@ const server = http.createServer(async (req, res) => {
       if (player.dailyDealEpochDay === todayDay) {
         return reply(400, { ok: false, error: "Daily Deal already claimed today" });
       }
-      const eligible = catalog.ASTRA_SHOP.filter((a) => a.unlockLevel <= player.highestUnlockedStage);
+      const eligible = catalog.ASTRA_SHOP.filter((a) => isAstraUnlocked(player, a));
       if (!eligible.length) return reply(403, { ok: false, error: "No Astras eligible for daily deal" });
       const spec = eligible[todayDay % eligible.length] || catalog.ASTRA_SHOP[1];
       const owned = Number(player.astraInventory[spec.id] || 0);
@@ -990,7 +1018,7 @@ const server = http.createServer(async (req, res) => {
 
       const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
         normalizePlayer(locked);
-        const unlocked = isNormal || STARTER_ASTRA_IDS.has(astraId) || locked.highestUnlockedStage >= spec.unlockLevel;
+        const unlocked = isNormal || isAstraUnlocked(locked, spec);
         if (!unlocked) {
           return { save: false, result: { status: 403, body: { ok: false, error: `Unlocks at Stage ${spec.unlockLevel}` } } };
         }
@@ -1099,63 +1127,120 @@ const server = http.createServer(async (req, res) => {
 });
 
 // --- Unified WebSocket P2P Duel Relay (/ws) ---
-const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 32 * 1024 });
+// Bounded payloads, activity-based liveness and token-protected 15s reconnect grace.
+const RECONNECT_GRACE_MS = 15000;
+const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 128 * 1024 });
+
+function issueRoomSession(ws, room, role) {
+  room.reconnectTokens ||= {};
+  room.reconnectTokens[role] ||= crypto.randomBytes(32).toString("hex");
+  safeWsSend(ws, { type: "room_session", room: ws.roomCode, role, reconnectToken: room.reconnectTokens[role] });
+}
+
+function endRoom(code, room) {
+  for (const role of ["host", "join"]) {
+    clearRoomGraceTimer(room, role);
+    const socket = room[role];
+    if (socket) {
+      socket._intentionalClose = true;
+      safeWsSend(socket, { type: "disconnected", room: code });
+      try { socket.close(1000, "Peer left"); } catch (_) {}
+    }
+  }
+  if (p2pRooms.get(code) === room) p2pRooms.delete(code);
+}
+
+function ensureRoomTimers(room) {
+  if (!room.graceTimers) room.graceTimers = { host: null, join: null };
+  return room.graceTimers;
+}
+
+function clearRoomGraceTimer(room, role) {
+  if (!room || !room.graceTimers || !room.graceTimers[role]) return;
+  clearTimeout(room.graceTimers[role]);
+  room.graceTimers[role] = null;
+}
+
+function hasPendingGrace(room) {
+  return !!(room && room.graceTimers && (room.graceTimers.host || room.graceTimers.join));
+}
+
+function handleRoomSocketClose(ws, code, role) {
+  const room = p2pRooms.get(code);
+  if (ws._replaced || !room || room[role] !== ws) return;
+  room[role] = null;
+  if (ws._intentionalClose || room.lastMatchEnd) {
+    const peer = role === "host" ? room.join : room.host;
+    if (role === "host" && room.lastMatchEnd) safeWsSend(peer, room.lastMatchEnd);
+    endRoom(code, room);
+    return;
+  }
+  const peer = role === "host" ? room.join : room.host;
+  if (peer?.readyState === 1 || hasPendingGrace(room)) {
+    clearRoomGraceTimer(room, role);
+    safeWsSend(peer, { type: "peer_reconnecting", room: code, graceSec: RECONNECT_GRACE_MS / 1000 });
+    ensureRoomTimers(room)[role] = setTimeout(() => {
+      if (p2pRooms.get(code) === room && room[role]?.readyState !== 1) endRoom(code, room);
+    }, RECONNECT_GRACE_MS);
+  } else {
+    endRoom(code, room);
+  }
+}
 
 wss.on("connection", (ws, req) => {
+  ws.on("error", () => {});
   const clientIp = getClientIp(req);
   const ipCount = (wsIpCounts.get(clientIp) || 0) + 1;
-  if (ipCount > MAX_WS_PER_IP) {
-    try { ws.close(1008, "Too many connections"); } catch (_) {}
-    return;
-  }
+  if (ipCount > MAX_WS_PER_IP) { ws.close(1008, "Too many connections"); return; }
   wsIpCounts.set(clientIp, ipCount);
-  const releaseIpSlot = () => {
-    if (ws._ipReleased) return;
-    ws._ipReleased = true;
-    const cur = (wsIpCounts.get(clientIp) || 1) - 1;
-    if (cur <= 0) wsIpCounts.delete(clientIp);
-    else wsIpCounts.set(clientIp, cur);
-  };
-  ws.once("close", releaseIpSlot);
-
+  ws.once("close", () => {
+    const remaining = (wsIpCounts.get(clientIp) || 1) - 1;
+    if (remaining <= 0) wsIpCounts.delete(clientIp);
+    else wsIpCounts.set(clientIp, remaining);
+  });
   const urlObj = parseRequestUrl(req);
-  if (!urlObj) {
-    try { ws.close(1008, "Invalid URL"); } catch (_) {}
-    return;
-  }
+  if (!urlObj) { ws.close(1008, "Invalid URL"); return; }
   const wsMode = (urlObj.searchParams.get("mode") || "").toLowerCase();
   const reqLevel = Math.max(1, Math.min(99, parseInt(urlObj.searchParams.get("level") || "1", 10) || 1));
 
   if (wsMode === "matchmake") {
-    if (matchmakingQueue.length >= MAX_MATCHMAKE_QUEUE) {
-      safeWsSend(ws, { type: "error", error: "Matchmaking queue is full" });
-      try { ws.close(1013, "Queue full"); } catch (_) {}
-      return;
-    }
+    if (matchmakingQueue.length >= MAX_MATCHMAKE_QUEUE) { ws.close(1013, "Queue full"); return; }
     ws.isAlive = true;
+    ws.lastActivityAt = Date.now();
     ws.inMatchmake = true;
     ws.roomCode = "";
     ws.role = "";
-    ws.on("pong", () => { ws.isAlive = true; });
+    ws.on("pong", () => { ws.isAlive = true; ws.lastActivityAt = Date.now(); });
     ws.on("error", () => {});
 
     const reqTrophies = Math.max(0, Math.min(50000, parseInt(urlObj.searchParams.get("trophies") || "0", 10) || 0));
     const entry = { ws, state: "SEARCHING", level: reqLevel, trophies: reqTrophies, heroId: "arjuna", customHero: null, battleDeck: null, proto: 2, joinedAt: Date.now(), ready: false, notifiedBand2: false };
     matchmakingQueue.push(entry);
-    safeWsSend(ws, {
-      type: "matchmake_queued",
-      level: reqLevel,
-      band: 1,
-      queueSize: matchmakingQueue.length
-    });
+    try {
+      ws.send(JSON.stringify({
+        type: "matchmake_queued",
+        level: reqLevel,
+        band: 1,
+        queueSize: matchmakingQueue.length
+      }));
+    } catch (_) {}
 
     ws.on("message", (raw) => {
+      ws.isAlive = true;
+      ws.lastActivityAt = Date.now();
       const text = raw.toString();
       let msg;
       try { msg = JSON.parse(text); } catch { return; }
       if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
+      if (ws._replaced) return;
       if (msg.type === "ping") {
-        safeWsSend(ws, { type: "pong", ts: Date.now() });
+        if (ws.readyState === 1) ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+        return;
+      }
+      if (msg.type === "pong") return;
+      if (msg.type === "leave") {
+        ws._intentionalClose = true;
+        try { ws.close(1000, "User left"); } catch (_) {}
         return;
       }
       if (ws.inMatchmake) {
@@ -1178,26 +1263,18 @@ wss.on("connection", (ws, req) => {
       if (msg.type === "match_start" || msg.type === "rematch") r.lastMatchEnd = null;
       else if (msg.type === "match_end" && ws.role === "host") r.lastMatchEnd = text;
       const peer = ws.role === "host" ? r.join : r.host;
-      safeWsSend(peer, text);
+      if (peer && peer.readyState === 1) peer.send(text);
     });
 
-    ws.on("close", () => {
+    ws.on("close", (closeCode, closeReason) => {
       const idx = matchmakingQueue.findIndex((e) => e.ws === ws);
       if (idx !== -1) matchmakingQueue.splice(idx, 1);
-      if (ws.roomCode) {
-        const r = p2pRooms.get(ws.roomCode);
-        if (r && r[ws.role] === ws) {
-          r[ws.role] = null;
-          const peer = ws.role === "host" ? r.join : r.host;
-          if (peer && peer.readyState === 1) {
-            if (ws.role === "host" && r.lastMatchEnd) {
-              safeWsSend(peer, r.lastMatchEnd);
-            }
-            safeWsSend(peer, { type: "disconnected", room: ws.roomCode });
-            try { peer.close(1000, "Peer left"); } catch (_) {}
-          }
-          if (!r.host && !r.join) p2pRooms.delete(ws.roomCode);
-        }
+      const reasonStr = closeReason ? closeReason.toString() : "";
+      if (closeCode === 1000 && (reasonStr === "User left" || reasonStr === "Disconnect" || reasonStr === "Intentional" || reasonStr === "Leaving room")) {
+        ws._intentionalClose = true;
+      }
+      if (ws.roomCode && ws.role) {
+        handleRoomSocketClose(ws, ws.roomCode, ws.role);
       }
     });
     return;
@@ -1205,44 +1282,102 @@ wss.on("connection", (ws, req) => {
 
   const code = (urlObj.searchParams.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").trim();
   const role = urlObj.searchParams.get("role") === "host" ? "host" : "join";
+  const isRejoin = urlObj.searchParams.get("rejoin") === "1" || urlObj.searchParams.get("rejoin") === "true";
 
   if (code.length !== 5) {
-    try { ws.close(1008, "Invalid 5-char room code"); } catch (_) {}
+    ws.close(1008, "Invalid 5-char room code");
     return;
   }
 
   let room = p2pRooms.get(code);
   if (!room) {
-    if (p2pRooms.size >= MAX_P2P_ROOMS) {
-      safeWsSend(ws, { type: "error", error: "Server room capacity reached" });
-      try { ws.close(1013, "Server busy"); } catch (_) {}
+    if (p2pRooms.size >= MAX_P2P_ROOMS) { ws.close(1013, "Server busy"); return; }
+    if (isRejoin) {
+      try { ws.send(JSON.stringify({ type: "disconnected", room: code, reason: "Room expired" })); } catch (_) {}
+      ws.close(1000, "Room expired");
       return;
     }
-    room = { host: null, join: null, hostHero: "arjuna", joinHero: "karna", hostCustom: null, joinCustom: null, hostDeck: null, joinDeck: null, hostProto: 1, joinProto: 1, matchedSent: false, lastMatchEnd: null, createdAt: Date.now() };
+    room = {
+      host: null, join: null,
+      hostHero: "arjuna", joinHero: "karna",
+      hostCustom: null, joinCustom: null,
+      hostDeck: null, joinDeck: null,
+      hostProto: 1, joinProto: 1,
+      lastMatchEnd: null,
+      graceTimers: { host: null, join: null },
+      createdAt: Date.now()
+    };
     p2pRooms.set(code, room);
   }
-  // Reject 3rd player trying to hijack an active 2-player room
-  if (security.occupiedRole(room, role)) {
-    safeWsSend(ws, { type: "error", error: "Room is already full" });
-    try { ws.close(1008, "Room full"); } catch (_) {}
+  const timers = ensureRoomTimers(room);
+  const wasInGrace = Boolean(timers[role]);
+
+  const expectedToken = room.reconnectTokens?.[role];
+  const suppliedToken = req.headers["x-room-reconnect-token"] || urlObj.searchParams.get("reconnectToken");
+  if ((isRejoin || expectedToken) && (!expectedToken || suppliedToken !== expectedToken)) {
+    ws.close(1008, "Reconnect token required");
     return;
+  }
+
+  // Occupied/reserved roles require their private reconnect token.
+  if (!isRejoin && security.occupiedRole(room, role)) {
+    try { ws.send(JSON.stringify({ type: "error", error: "Room is already full" })); } catch (_) {}
+    ws.close(1008, "Room full");
+    return;
+  }
+  clearRoomGraceTimer(room, role);
+  if (room[role] && room[role] !== ws) {
+    room[role]._replaced = true;
+    try { room[role].close(1000, "Replaced by newer connection"); } catch (_) {}
   }
   room[role] = ws;
   ws.roomCode = code;
   ws.role = role;
   ws.isAlive = true;
+  ws.lastActivityAt = Date.now();
+  issueRoomSession(ws, room, role);
 
-  ws.on("pong", () => { ws.isAlive = true; });
+  ws.on("pong", () => { ws.isAlive = true; ws.lastActivityAt = Date.now(); });
   ws.on("error", () => {});
 
+  ws.on("close", (closeCode, closeReason) => {
+    const reasonStr = closeReason ? closeReason.toString() : "";
+    if (closeCode === 1000 && (reasonStr === "User left" || reasonStr === "Disconnect" || reasonStr === "Intentional" || reasonStr === "Leaving room")) {
+      ws._intentionalClose = true;
+    }
+    handleRoomSocketClose(ws, code, role);
+  });
+
+  // If this was a mid-match rejoin, notify both peers immediately so Host pushes fresh state_sync!
+  if (isRejoin) {
+    const peer = role === "host" ? room.join : room.host;
+    if (peer && peer.readyState === 1) {
+      try { peer.send(JSON.stringify({ type: "peer_reconnected", room: code })); } catch (_) {}
+      try { ws.send(JSON.stringify({ type: "peer_reconnected", room: code })); } catch (_) {}
+    } else if (!wasInGrace) {
+      try { ws.send(JSON.stringify({ type: "disconnected", room: code })); } catch (_) {}
+      try { ws.close(1000, "Peer already left"); } catch (_) {}
+      return;
+    }
+  }
+
   ws.on("message", (raw) => {
+    ws.isAlive = true;
+    ws.lastActivityAt = Date.now();
     const text = raw.toString();
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
     if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
 
+    if (ws._replaced) return;
     if (msg.type === "ping") {
-      safeWsSend(ws, { type: "pong", ts: Date.now() });
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+      return;
+    }
+    if (msg.type === "pong") return;
+    if (msg.type === "leave") {
+      ws._intentionalClose = true;
+      try { ws.close(1000, "User left"); } catch (_) {}
       return;
     }
 
@@ -1270,8 +1405,8 @@ wss.on("connection", (ws, req) => {
         const joinPayload = { type: "matched", room: code, heroId: room.hostHero, proto: room.hostProto };
         if (room.hostCustom) joinPayload.customHero = room.hostCustom;
         if (room.hostDeck) joinPayload.battleDeck = room.hostDeck;
-        safeWsSend(room.host, hostPayload);
-        safeWsSend(room.join, joinPayload);
+        room.host.send(JSON.stringify(hostPayload));
+        room.join.send(JSON.stringify(joinPayload));
       }
       return;
     }
@@ -1283,38 +1418,27 @@ wss.on("connection", (ws, req) => {
     }
 
     const peer = role === "host" ? room.join : room.host;
-    safeWsSend(peer, text);
+    if (peer && peer.readyState === 1) {
+      peer.send(text);
+    }
   });
 
-  ws.on("close", () => {
-    const r = p2pRooms.get(code);
-    if (!r) return;
-    // Ignore close events from replaced/stale sockets so we never disconnect an active rival
-    if (r[role] !== ws) return;
-    r[role] = null;
-    const peer = role === "host" ? r.join : r.host;
-    if (peer && peer.readyState === 1) {
-      if (role === "host" && r.lastMatchEnd) {
-        try { peer.send(r.lastMatchEnd); } catch (_) {}
-      }
-      try { peer.send(JSON.stringify({ type: "disconnected", room: code })); } catch (_) {}
-      try { peer.close(1000, "Peer left"); } catch (_) {}
-    }
-    if (!r.host && !r.join) p2pRooms.delete(code);
-  });
 });
 
-// Keep Render WebSocket connections alive & clean up dead sockets
+// Keep Railway/Render WebSocket connections alive & clean up dead sockets
+// V48.2: Only terminate if BOTH no WS pong AND no JSON message arrived within the heartbeat interval
 const wsHeartbeat = setInterval(() => {
+  const now = Date.now();
   wss.clients.forEach((ws) => {
-    if (ws.isAlive === false) return ws.terminate();
+    const recentlyActive = ws.lastActivityAt && (now - ws.lastActivityAt) < 28000;
+    if (ws.isAlive === false && !recentlyActive) return ws.terminate();
     ws.isAlive = false;
     try { ws.ping(); } catch (_) {}
   });
-  const now = Date.now();
   for (const [code, r] of p2pRooms.entries()) {
     const hostLive = r.host && r.host.readyState === 1;
     const joinLive = r.join && r.join.readyState === 1;
+    if (hasPendingGrace(r)) continue;
     if ((!hostLive && !joinLive) || (now - r.createdAt > 1800000 && (!hostLive || !joinLive))) {
       p2pRooms.delete(code);
     }

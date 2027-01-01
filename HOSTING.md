@@ -24,8 +24,8 @@ Without `DATABASE_URL`, the server automatically runs in local `data/db.json` fa
 
 ## 3. Optional Railway Environment Variables (Force/Soft App Updates)
 - `MIN_VERSION_CODE` (default `400`) — forces Play Store update modal for older APKs
-- `LATEST_VERSION_CODE` (default `400`) — shows optional update prompt
-- `LATEST_VERSION_NAME` (default `4.0.0`)
+- `LATEST_VERSION_CODE` (default `496`) — shows optional update prompt
+- `LATEST_VERSION_NAME` (default `4.8.3`)
 - `MAINTENANCE_MODE` (`true` / `false`)
 - `PG_POOL_MAX` (default `20` connections)
 
@@ -38,11 +38,11 @@ Without `DATABASE_URL`, the server automatically runs in local `data/db.json` fa
 | `WS` | `/ws?room=XXXXX&role=host\|join` | Real-time P2P duel relay & level-based matchmaking |
 | `POST` | `/api/auth/guest` | Guest/Device login & Bearer token (stored in PostgreSQL `auth_tokens`) |
 | `GET` | `/api/player/profile` | Gameplay-earned wallet, stars, inventory, upgrades |
-| `POST` | `/api/player/sync` | Offline-first profile & coins reconciliation sync |
-| `POST` | `/api/campaign/complete` | Validate win/loss, award gameplay coins/gems/stars, unlock next stage |
-| `POST` | `/api/battle/quick-duel` | Record Quick Duel victory/loss gameplay points |
-| `POST` | `/api/battle/matsya` | Record Matsya Yantra score gameplay points |
-| `POST` | `/api/ads/reward` | Credit Google AdMob Rewarded Ad bonus coins/gems (rate-limited: 15/day, 25s cooldown) |
+| `POST` | `/api/player/sync` | Store an unverified offline backup; trusted wallet is unchanged |
+| `POST` | `/api/campaign/complete` | Disabled pending trusted match validation (409) |
+| `POST` | `/api/battle/quick-duel` | Disabled pending trusted match validation (409) |
+| `POST` | `/api/battle/matsya` | Disabled pending trusted match validation (409) |
+| `POST` | `/api/ads/reward` | Direct claims rejected (409); verified callbacks settle rewards |
 | `POST` | `/api/shop/buy-astra` | Unlock 1x/3x Astra charges using gameplay-earned coins |
 | `POST` | `/api/shop/unlock-hero` | Unlock heroes using gameplay-earned coins/gems |
 | `POST` | `/api/shop/upgrade` | Permanent Bow / Armor / Tapas upgrade using gameplay-earned coins |
@@ -50,3 +50,5 @@ Without `DATABASE_URL`, the server automatically runs in local `data/db.json` fa
 | `POST` | `/api/chest/open` | Open earned Divya Peti chest |
 | `POST` | `/api/missions/claim` | Claim daily mission reward |
 | `GET` | `/api/leaderboard` | Indexed Top 20 Yoddhas by Campaign Stars (instant at 1 Lakh+ users) |
+
+For AdMob preparation/callback setup, reconnect token requirements, campaign regeneration and verification limits, see [SECURITY_AND_MIGRATION.md](SECURITY_AND_MIGRATION.md).
