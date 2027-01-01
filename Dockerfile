@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY db.js server.js security.js admob-ssv.js schema.sql ./
-COPY data ./data
+COPY data/catalog.js ./data/catalog.js
 EXPOSE 41980
 ENV PORT=41980
 CMD ["node", "server.js"]

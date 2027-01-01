@@ -37,7 +37,7 @@ function withMemoryLock(playerId, fn) {
     if (playerLocks.get(playerId) === cleanup) playerLocks.delete(playerId);
   });
   playerLocks.set(playerId, cleanup);
-  return next;
+  return cleanup;
 }
 
 function computeTotalStars(player) {
@@ -356,8 +356,9 @@ async function mutatePlayer(playerId, mutatorFn) {
   }
 
   return withMemoryLock(playerId, async () => {
-    const player = await getPlayerById(playerId);
-    if (!player) return null;
+    const stored = await getPlayerById(playerId);
+    if (!stored) return null;
+    const player = JSON.parse(JSON.stringify(stored));
     const outcome = await mutatorFn(player);
     if (outcome && outcome.save) {
       player.updatedAt = Date.now();

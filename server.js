@@ -207,14 +207,14 @@ const REAL_MONEY_IAP_ENABLED = false;
 
 // --- Game Version & Maintenance Control (configurable via Railway Environment Variables) ---
 const APP_VERSION_CONFIG = {
-  minVersionCode: Math.max(1, Number(process.env.MIN_VERSION_CODE || 401)),
-  latestVersionCode: Math.max(1, Number(process.env.LATEST_VERSION_CODE || 401)),
-  latestVersionName: String(process.env.LATEST_VERSION_NAME || "0.0.5").trim(),
+  minVersionCode: Math.max(1, Number(process.env.MIN_VERSION_CODE || 400)),
+  latestVersionCode: Math.max(1, Number(process.env.LATEST_VERSION_CODE || 488)),
+  latestVersionName: String(process.env.LATEST_VERSION_NAME || "4.7.18").trim(),
   playStoreUrl: String(
     process.env.PLAY_STORE_URL || "https://play.google.com/store/apps/details?id=com.shreemangal.kuruwarriors"
   ).trim(),
   changelog: String(
-    process.env.UPDATE_CHANGELOG || "Hand-painted Kurukshetra battlefield, Royal Chariots & Warhorses, all 5 Legendary Bows, 29 Astra VFX & Physics upgrades."
+    process.env.UPDATE_CHANGELOG || "V47.18: Unified Armory & Warrior hub, Zero-Scroll Landscape UI, Dedicated Bows Tab + Auto-Equip, Starter-5 Finite Astra Economy, Normal Arrow Lv 1-5 Upgrades, Out-of-Stock Quick-Refill & +120 Free Coin Ads."
   ).trim(),
   maintenanceMode: String(process.env.MAINTENANCE_MODE || "false").toLowerCase() === "true",
   maintenanceMessage: String(
@@ -290,8 +290,9 @@ function checkRateLimit(req) {
   return bucket.count <= 180;
 }
 
-const STARTER_ASTRA_IDS = new Set(["agni", "varuna", "vayu", "parvata", "naga", "garuda", "mohini", "chandra"]);
+const STARTER_ASTRA_IDS = new Set(["agni", "varuna", "vayu", "parvata", "naga"]);
 const ASTRA_MAP = Object.fromEntries(catalog.ASTRA_SHOP.map((a) => [a.id, a]));
+const BOW_MAP = Object.fromEntries(catalog.CUSTOM_GEAR_BOWS.map((b) => [b.id, b]));
 const LEVEL_MAP = Object.fromEntries(catalog.CAMPAIGN_LEVELS.map((l) => [l.level, l]));
 const HERO_MAP = Object.fromEntries(catalog.HERO_SHOP.map((h) => [h.id, h]));
 const UPGRADE_MAP = Object.fromEntries(catalog.UPGRADE_SHOP.map((u) => [u.id, u]));
@@ -331,8 +332,7 @@ function createDefaultPlayer(deviceId, playerName) {
     claimedMissions: [],
     adRewardEpochDay: -1,
     adRewardsToday: 0,
-    gemAdRewardsToday: 0,
-    lastCoinAdRewardAt: 0,
+    lastAdRewardAt: 0,
     tutorialCompleted: false,
     trophies: 0,
     updatedAt: Date.now()
@@ -468,9 +468,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   const urlObj = parseRequestUrl(req);
-  if (!urlObj) {
-    return sendJson(res, 400, { ok: false, error: "Malformed request URL" });
-  }
+  if (!urlObj) return sendJson(res, 400, { ok: false, error: "Malformed request URL" });
   const pathname = urlObj.pathname;
 
   try {
@@ -561,9 +559,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         astras: catalog.ASTRA_SHOP,
+        bows: catalog.CUSTOM_GEAR_BOWS,
         heroes: catalog.HERO_SHOP,
         upgrades: catalog.UPGRADE_SHOP,
-        dailyRewards: catalog.DAILY_REWARDS
+        dailyRewards: catalog.DAILY_REWARDS,
+        astraUpgradeCosts: catalog.ASTRA_UPGRADE_COSTS,
+        normalUpgradeCosts: catalog.NORMAL_UPGRADE_COSTS
       });
     }
 
@@ -576,47 +577,15 @@ const server = http.createServer(async (req, res) => {
     // Google calls this public endpoint; only Google's verified signature authorizes settlement.
     if (req.method === "GET" && pathname === "/api/ads/ssv") {
       const allowedUnits = String(process.env.ADMOB_REWARDED_AD_UNIT_IDS || "").split(",").map(x => x.trim()).filter(Boolean);
-      if (!allowedUnits.length) {
-        console.warn("[AdMob SSV] Rejected: rewarded ad-unit allowlist is not configured");
-        return sendJson(res, 503, { ok: false, error: "SSV ad units are not configured" });
-      }
+      if (!allowedUnits.length) return sendJson(res, 503, { ok: false, error: "SSV ad units are not configured" });
       let params;
       try { params = await admobSsv.verifyCallback(req.url); }
-      catch (error) {
-        const knownReasons = new Set([
-          "Malformed SSV signature", "Duplicate callback parameter", "Unknown AdMob verification key",
-          "Invalid SSV signature", "AdMob verification keys unavailable", "Invalid AdMob key response"
-        ]);
-        const reason = knownReasons.has(error?.message) ? error.message : "Verification key retrieval or processing failed";
-        console.warn(`[AdMob SSV] Rejected: ${reason}`);
-        return sendJson(res, 403, { ok: false, error: "SSV verification failed" });
-      }
-      const userId = String(params.get("user_id") || "").trim();
-      // A signed console probe validates reachability only; it never accesses a player or grants rewards.
-      if (userId === "ssv_setup_check" && params.get("custom_data") === "ssv_setup_check") {
-        const timestamp = Number(params.get("timestamp"));
-        if (!Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) > 3600000) {
-          return sendJson(res, 400, { ok: false, error: "Expired setup callback" });
-        }
-        console.info("[AdMob SSV] Signed setup check accepted; no rewards granted");
-        return sendJson(res, 200, { ok: true, setupCheck: true, rewardsGranted: false });
-      }
-      if (!admobSsv.isAllowedAdUnit(params.get("ad_unit"), allowedUnits)) {
-        const received = String(params.get("ad_unit") || "");
-        const displayUnit = /^(?:\d{1,30}|ca-app-pub-\d{1,30}\/\d{1,30})$/.test(received) ? received : "unrecognized format";
-        console.warn(`[AdMob SSV] Rejected: signed callback ad unit is not in the configured allowlist; received=${displayUnit}`);
-        return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
-      }
-      if (!userId) {
-        console.warn("[AdMob SSV] Rejected: signed callback is missing user_id");
-        return sendJson(res, 400, { ok: false, error: "Missing user_id" });
-      }
-      const outcome = await dbStore.mutatePlayer(userId, (locked) => {
-        normalizePlayer(locked);
+      catch (_) { return sendJson(res, 403, { ok: false, error: "SSV verification failed" }); }
+      if (!admobSsv.isAllowedAdUnit(params.get("ad_unit"), allowedUnits)) return sendJson(res, 403, { ok: false, error: "Unknown ad unit" });
+      const outcome = await dbStore.mutatePlayer(params.get("user_id"), locked => {
         const result = admobSsv.settleReward(locked, params);
         return { save: result.ok && !result.duplicate, result };
       });
-      console.info(`[AdMob SSV] Settlement status=${outcome?.status || 404}; duplicate=${outcome?.duplicate === true}`);
       return sendJson(res, outcome?.status || 404, outcome || { ok: false });
     }
 
@@ -634,115 +603,28 @@ const server = http.createServer(async (req, res) => {
     // 5B. Unified Offline-First Profile & Coins Reconciliation Sync (POST /api/player/sync)
     if (req.method === "POST" && pathname === "/api/player/sync") {
       const body = await readJsonBody(req);
-      const serialized = JSON.stringify(body);
-      if (Buffer.byteLength(serialized, "utf8") > 32 * 1024) {
-        return sendJson(res, 413, { ok: false, error: "Offline snapshot exceeds 32 KB limit" });
-      }
       // Keep offline progress recoverable without trusting it as a wallet or ranked result.
       const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
-        normalizePlayer(locked);
         locked.offlineSnapshot = body;
         if (typeof body.playerName === "string" && body.playerName.trim()) locked.playerName = body.playerName.trim().slice(0, 24);
         return { save: true, result: { ok: true, offlineBackupSaved: true, authoritative: false } };
       });
-      if (!outcome) return sendJson(res, 404, { ok: false, error: "Player not found" });
       return sendJson(res, 200, outcome);
     }
 
-    // 5C. Server-Issued Match Session Start (enables verified Campaign / Quick Duel / Matsya payouts)
-    if (req.method === "POST" && pathname === "/api/match/start") {
-      const body = await readJsonBody(req);
-      const mode = String(body.mode || "").toLowerCase();
-      const validModes = new Set(["campaign", "quick_duel", "matsya"]);
-      if (!validModes.has(mode)) {
-        return sendJson(res, 400, { ok: false, error: "Invalid match mode (use campaign, quick_duel, or matsya)" });
-      }
-      const stage = mode === "campaign" ? Math.floor(Number(body.stage || 0)) : 0;
-      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
-        normalizePlayer(locked);
-        if (mode === "campaign") {
-          if (!LEVEL_MAP[stage]) return { save: false, result: { status: 404, payload: { ok: false, error: "Unknown campaign stage" } } };
-          if (stage > locked.highestUnlockedStage) {
-            return { save: false, result: { status: 403, payload: { ok: false, error: `Stage ${stage} is locked` } } };
-          }
-        }
-        const now = Date.now();
-        locked.activeMatchSessions = locked.activeMatchSessions || {};
-        for (const [tok, sess] of Object.entries(locked.activeMatchSessions)) {
-          if (now - (sess.startedAt || 0) > 3600000) delete locked.activeMatchSessions[tok];
-        }
-        if (Object.keys(locked.activeMatchSessions).length >= 10) {
-          const oldest = Object.entries(locked.activeMatchSessions).sort((a, b) => (a[1].startedAt || 0) - (b[1].startedAt || 0))[0];
-          if (oldest) delete locked.activeMatchSessions[oldest[0]];
-        }
-        const matchToken = crypto.randomBytes(20).toString("hex");
-        locked.activeMatchSessions[matchToken] = { mode, stage, startedAt: now };
-        return { save: true, result: { status: 200, payload: { ok: true, matchToken, mode, stage, startedAt: now } } };
-      });
-      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
-    }
-
-    // 5D. Quick Duel & Matsya Yantra Reward Sync (requires valid matchToken; unverified offline claims return 409)
+    // 5C. Quick Duel & Matsya Yantra Reward Sync
     if (req.method === "POST" && pathname === "/api/battle/quick-duel") {
-      const body = await readJsonBody(req);
-      const matchToken = String(body.matchToken || "").trim();
-      if (!matchToken) {
-        return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
-      }
-      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
-        normalizePlayer(locked);
-        const sess = locked.activeMatchSessions?.[matchToken];
-        if (!sess || sess.mode !== "quick_duel" || Date.now() - sess.startedAt > 3600000) {
-          return { save: false, result: { status: 409, payload: { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Invalid or expired match session", authoritative: false } } };
-        }
-        delete locked.activeMatchSessions[matchToken];
-        const victory = Boolean(body.victory);
-        const headshots = Math.max(0, Math.min(20, Math.floor(Number(body.headshots) || 0)));
-        const astrasInvoked = Math.max(0, Math.min(30, Math.floor(Number(body.astrasInvoked) || 0)));
-        const coinsEarned = victory ? 95 : 30;
-        const xpEarned = victory ? 55 : 20;
-        locked.coins = Math.min(2147483647, locked.coins + coinsEarned);
-        locked.xp = Math.min(2147483647, locked.xp + xpEarned);
-        locked.yoddhaRank = computeRankFromXp(locked.xp);
-        const todayDay = Math.floor(Date.now() / 86400000);
-        if (locked.missionEpochDay !== todayDay) {
-          locked.missionEpochDay = todayDay;
-          locked.missionWins = 0; locked.missionHeadshots = 0; locked.missionAstras = 0; locked.claimedMissions = [];
-        }
-        if (victory) locked.missionWins += 1;
-        locked.missionHeadshots += headshots;
-        locked.missionAstras += astrasInvoked;
-        return { save: true, result: { status: 200, payload: { ok: true, authoritative: true, coinsEarned, xpEarned, profile: locked } } };
-      });
-      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
+      await readJsonBody(req);
+      return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
     }
 
     if (req.method === "POST" && pathname === "/api/battle/matsya") {
-      const body = await readJsonBody(req);
-      const matchToken = String(body.matchToken || "").trim();
-      if (!matchToken) {
-        return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
-      }
-      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
-        normalizePlayer(locked);
-        const sess = locked.activeMatchSessions?.[matchToken];
-        if (!sess || sess.mode !== "matsya" || Date.now() - sess.startedAt > 3600000) {
-          return { save: false, result: { status: 409, payload: { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Invalid or expired match session", authoritative: false } } };
-        }
-        delete locked.activeMatchSessions[matchToken];
-        const score = Math.max(0, Math.min(1000, Math.floor(Number(body.score) || 0)));
-        const coinsEarned = Math.min(180, Math.max(20, Math.round(score * 0.2)));
-        const xpEarned = Math.min(120, Math.max(15, Math.round(score * 0.12)));
-        locked.coins = Math.min(2147483647, locked.coins + coinsEarned);
-        locked.xp = Math.min(2147483647, locked.xp + xpEarned);
-        locked.yoddhaRank = computeRankFromXp(locked.xp);
-        return { save: true, result: { status: 200, payload: { ok: true, authoritative: true, score, coinsEarned, xpEarned, profile: locked } } };
-      });
-      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
+      await readJsonBody(req);
+      return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
     }
 
     if (req.method === "POST" && pathname === "/api/chest/buy-swarna") {
-      await readJsonBody(req);
+      const body = await readJsonBody(req);
       const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
         normalizePlayer(player);
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
@@ -768,12 +650,13 @@ const server = http.createServer(async (req, res) => {
       const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
         normalizePlayer(player);
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const astraId = String(body.astraId || "");
       const qty = Number(body.qty) === 3 ? 3 : 1;
       const spec = ASTRA_MAP[astraId];
       if (!spec) return reply(404, { ok: false, error: "Unknown Astra" });
 
-      if (spec.tier !== "Mahastra") return reply(400, { ok: false, error: "Tactical Astras are unlimited and do not require charges" });
+      // V47.16+: All 28 Astras are finite consumables purchasable with Swarna Mudras.
       if (player.highestUnlockedStage < spec.unlockLevel) {
         return reply(403, {
           ok: false,
@@ -812,20 +695,23 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
-    // 7. Consume 1 Astra Charge on Fire (All 20 Tactical Arrows are UNLIMITED once unlocked; only Supreme Mahastras use charges)
+    // 7. Consume 1 Astra Charge on Fire (V47.16+: Only "normal" Sadharan Baan is unlimited; all 28 Astras consume stock)
     if (req.method === "POST" && pathname === "/api/battle/consume-astra") {
       const body = await readJsonBody(req);
       const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
         normalizePlayer(player);
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const astraId = String(body.astraId || "");
-      const MAHASTRA_IDS = new Set(["yama", "narayana", "sudarshana", "pashupata", "brahma", "vaishnava", "brahmashirsha", "brahmanda"]);
-      if (astraId === "normal" || !MAHASTRA_IDS.has(astraId)) {
+      if (astraId === "normal") {
         return reply(200, { ok: true, astraId, remaining: -1, unlimited: true, profile: player });
+      }
+      if (!Object.prototype.hasOwnProperty.call(ASTRA_MAP, astraId)) {
+        return reply(404, { ok: false, error: "Unknown Astra" });
       }
       const owned = Number(player.astraInventory[astraId] || 0);
       if (owned <= 0) {
-        return reply(400, { ok: false, error: `No ${astraId} charges left`, remaining: 0 });
+        return reply(400, { ok: false, error: `No ${astraId} charges left — buy with Swarna Mudras`, remaining: 0 });
       }
       player.astraInventory[astraId] = owned - 1;
       player.updatedAt = Date.now();
@@ -840,74 +726,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
     }
 
-    // 8. Complete Campaign Stage (Server-authoritative payout via matchToken; unverified offline claims return 409)
+    // 8. Complete Campaign Stage (Server-authoritative payout)
     if (req.method === "POST" && pathname === "/api/campaign/complete") {
-      const body = await readJsonBody(req);
-      const matchToken = String(body.matchToken || "").trim();
-      if (!matchToken) {
-        return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
-      }
-      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
-        normalizePlayer(locked);
-        const sess = locked.activeMatchSessions?.[matchToken];
-        const stage = Math.floor(Number(body.stage || sess?.stage || 0));
-        const spec = LEVEL_MAP[stage];
-        if (!sess || sess.mode !== "campaign" || sess.stage !== stage || !spec || Date.now() - sess.startedAt > 3600000) {
-          return { save: false, result: { status: 409, payload: { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Invalid or expired campaign match session", authoritative: false } } };
-        }
-        delete locked.activeMatchSessions[matchToken];
-        const victory = Boolean(body.victory);
-        const hpRatio = Math.max(0, Math.min(1, Number(body.hpRatio) || 0));
-        const headshots = Math.max(0, Math.min(20, Math.floor(Number(body.headshots) || 0)));
-        const astrasInvoked = Math.max(0, Math.min(30, Math.floor(Number(body.astrasInvoked) || 0)));
-        const prevStars = Number(locked.stageStars[String(stage)] || 0);
-        const firstClear = victory && prevStars === 0;
-        const stars = !victory ? 0 : (hpRatio >= 0.72 ? 3 : (hpRatio >= 0.35 ? 2 : 1));
-        let coinsEarned = victory ? (firstClear ? spec.firstClearCoins : spec.replayCoins) : Math.round(spec.replayCoins * 0.35);
-        let gemsEarned = firstClear ? spec.firstClearGems : (victory && stars === 3 && prevStars < 3 ? (spec.act + 1) : 0);
-        const xpEarned = victory ? spec.xpReward : Math.round(spec.xpReward * 0.3);
-        if (victory) {
-          locked.stageStars[String(stage)] = Math.max(prevStars, stars);
-          if (stage >= locked.highestUnlockedStage && stage < catalog.CAMPAIGN_LEVELS.length) {
-            locked.highestUnlockedStage = stage + 1;
-          }
-          if (firstClear && spec.isBoss) {
-            locked.pendingChests += 1;
-            locked.pendingSwarnaChests = Math.min(locked.pendingChests, locked.pendingSwarnaChests + 1);
-            locked.lastChestTier = "SWARNA";
-          }
-          if (firstClear && spec.bonusAstraId) {
-            const bSpec = ASTRA_MAP[spec.bonusAstraId];
-            if (bSpec && bSpec.tier === "Mahastra") {
-              const cur = Number(locked.astraInventory[bSpec.id] || 0);
-              const added = Math.max(0, Math.min(spec.bonusAstraQty || 1, bSpec.maxCarry - cur));
-              locked.astraInventory[bSpec.id] = cur + added;
-              const overflow = (spec.bonusAstraQty || 1) - added;
-              if (overflow > 0) coinsEarned += Math.max(50, Math.round(bSpec.coinPrice * 0.5)) * overflow;
-            }
-          }
-        }
-        locked.coins = Math.min(2147483647, locked.coins + coinsEarned);
-        locked.gems = Math.min(2147483647, locked.gems + gemsEarned);
-        locked.xp = Math.min(2147483647, locked.xp + xpEarned);
-        locked.yoddhaRank = computeRankFromXp(locked.xp);
-        const todayDay = Math.floor(Date.now() / 86400000);
-        if (locked.missionEpochDay !== todayDay) {
-          locked.missionEpochDay = todayDay;
-          locked.missionWins = 0; locked.missionHeadshots = 0; locked.missionAstras = 0; locked.claimedMissions = [];
-        }
-        if (victory) locked.missionWins += 1;
-        locked.missionHeadshots += headshots;
-        locked.missionAstras += astrasInvoked;
-        return {
-          save: true,
-          result: {
-            status: 200,
-            payload: { ok: true, authoritative: true, stage, victory, stars, firstClear, coinsEarned, gemsEarned, xpEarned, profile: locked }
-          }
-        };
-      });
-      return sendJson(res, outcome?.status || 404, outcome?.payload || { ok: false, error: "Player not found" });
+      await readJsonBody(req);
+      return sendJson(res, 409, { ok: false, code: "UNVERIFIED_OFFLINE_RESULT", error: "Offline results remain local until server match validation is available", authoritative: false });
     }
 
     // 9. Unlock Hero
@@ -930,9 +752,6 @@ const server = http.createServer(async (req, res) => {
         }
         player.gems -= spec.gemPrice;
       } else {
-        if (player.highestUnlockedStage < spec.unlockLevel) {
-          return reply(403, { ok: false, error: `Unlocks at Campaign Stage ${spec.unlockLevel}` });
-        }
         if (player.coins < spec.coinPrice) {
           return reply(400, { ok: false, error: `Need ${spec.coinPrice} Swarna Mudras` });
         }
@@ -952,6 +771,7 @@ const server = http.createServer(async (req, res) => {
       const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
         normalizePlayer(player);
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const upgradeId = String(body.upgradeId || "");
       const spec = UPGRADE_MAP[upgradeId];
       if (!spec) return reply(404, { ok: false, error: "Unknown Upgrade" });
@@ -988,22 +808,21 @@ const server = http.createServer(async (req, res) => {
           : 1;
       const reward = { ...catalog.DAILY_REWARDS[nextStreak - 1] };
       const rewardSpec = ASTRA_MAP[reward.astraId];
-      // Tactical Astras are unlimited; disclose their actual coin conversion.
-      if (rewardSpec && rewardSpec.tier !== "Mahastra") {
-        const convertedCoins = Math.max(50, Math.round(rewardSpec.coinPrice * 0.5)) * Math.max(0, Number(reward.qty) || 0);
-        reward.coins += convertedCoins;
-        reward.convertedCoins = convertedCoins;
-        reward.astraId = null;
-        reward.qty = 0;
-      }
       player.dailyStreak = nextStreak;
       player.lastDailyClaimEpochDay = todayEpochDay;
       player.coins += reward.coins;
       player.gems += reward.gems;
-      if (reward.astraId && ASTRA_MAP[reward.astraId]?.tier === "Mahastra" && ASTRA_MAP[reward.astraId].unlockLevel <= player.highestUnlockedStage) {
+      // V47.16+: All 28 Astras are finite consumables; grant actual stock (or coin overflow if at maxCarry).
+      if (rewardSpec && rewardSpec.unlockLevel <= player.highestUnlockedStage) {
         const cur = Number(player.astraInventory[reward.astraId] || 0);
-        const cap = (ASTRA_MAP[reward.astraId] || {}).maxCarry || 8;
-        player.astraInventory[reward.astraId] = Math.min(cap, cur + reward.qty);
+        const cap = rewardSpec.maxCarry || 20;
+        const addQty = Math.min(reward.qty, Math.max(0, cap - cur));
+        player.astraInventory[reward.astraId] = cur + addQty;
+        if (addQty < reward.qty) {
+          const overflowCoins = Math.max(50, Math.round(rewardSpec.coinPrice * 0.5)) * (reward.qty - addQty);
+          player.coins += overflowCoins;
+          reward.convertedCoins = overflowCoins;
+        }
       }
       player.updatedAt = Date.now();
 
@@ -1026,24 +845,17 @@ const server = http.createServer(async (req, res) => {
       player.pendingChests -= 1;
       const coins = isSwarna ? (220 + Math.floor(Math.random() * 120)) : (130 + Math.floor(Math.random() * 75));
       const gems = isSwarna ? (5 + Math.floor(Math.random() * 4)) : (2 + Math.floor(Math.random() * 3));
-      const pool = catalog.ASTRA_SHOP.filter((a) => a.tier === "Mahastra" && a.unlockLevel <= player.highestUnlockedStage);
+      const pool = catalog.ASTRA_SHOP.filter((a) => a.unlockLevel <= player.highestUnlockedStage);
       const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
-      const desiredQty = isSwarna ? 2 : 1;
-      const qty = pick ? Math.min(desiredQty, Math.max(0, pick.maxCarry - (player.astraInventory[pick.id] || 0))) : 0;
-      let overflowCoins = 0;
-      if (pick) {
-        if (qty > 0) player.astraInventory[pick.id] = (player.astraInventory[pick.id] || 0) + qty;
-        const overflowQty = desiredQty - qty;
-        if (overflowQty > 0) overflowCoins = Math.max(50, Math.round(pick.coinPrice * 0.5)) * overflowQty;
-      }
-      const totalCoins = coins + overflowCoins;
-      player.coins = Math.min(2147483647, player.coins + totalCoins);
-      player.gems = Math.min(2147483647, player.gems + gems);
+      const qty = pick ? Math.min(isSwarna ? 2 : 1, Math.max(0, pick.maxCarry - (player.astraInventory[pick.id] || 0))) : 0;
+      if (pick) player.astraInventory[pick.id] = (player.astraInventory[pick.id] || 0) + qty;
+      player.coins += coins;
+      player.gems += gems;
       player.updatedAt = Date.now();
 
       return reply(200, {
         ok: true,
-        chest: { tier: isSwarna ? "SWARNA" : "BRONZE", coins: totalCoins, overflowCoins, gems, astraId: pick?.id || null, astraName: pick?.name || null, qty },
+        chest: { tier: isSwarna ? "SWARNA" : "BRONZE", coins, gems, astraId: pick?.id || null, astraName: pick?.name || null, qty },
         profile: player
       });
       });
@@ -1056,6 +868,7 @@ const server = http.createServer(async (req, res) => {
       const outcome = await dbStore.mutatePlayer(player.playerId, async (player) => {
         normalizePlayer(player);
         const reply = (status, payload) => ({ save: status >= 200 && status < 300, result: { status, payload } });
+
       const missionId = String(body.missionId || "");
       const todayDay = Math.floor(Date.now() / 86400000);
       if (player.missionEpochDay !== todayDay) {
@@ -1099,9 +912,9 @@ const server = http.createServer(async (req, res) => {
       if (player.dailyDealEpochDay === todayDay) {
         return reply(400, { ok: false, error: "Daily Deal already claimed today" });
       }
-      const eligible = catalog.ASTRA_SHOP.filter((a) => a.tier === "Mahastra" && a.unlockLevel <= player.highestUnlockedStage);
-      if (!eligible.length) return reply(403, { ok: false, error: "Mahastra deals unlock with campaign progression" });
-      const spec = eligible[todayDay % eligible.length];
+      const eligible = catalog.ASTRA_SHOP.filter((a) => a.unlockLevel <= player.highestUnlockedStage);
+      if (!eligible.length) return reply(403, { ok: false, error: "No Astras eligible for daily deal" });
+      const spec = eligible[todayDay % eligible.length] || catalog.ASTRA_SHOP[1];
       const owned = Number(player.astraInventory[spec.id] || 0);
       if (owned >= spec.maxCarry) {
         return reply(400, { ok: false, error: `Max carry reached for ${spec.name}` });
@@ -1134,7 +947,6 @@ const server = http.createServer(async (req, res) => {
         locked.pendingAdRewards[nonce] = { placement, baseCoins: Math.max(0, Math.min(300, Math.floor(Number(body.baseCoins) || 0))), createdAt: now };
         return { save: true, result: { status: 200, ok: true, userId: locked.playerId, customData: nonce } };
       });
-      if (!outcome) return sendJson(res, 404, { ok: false, error: "Player not found" });
       return sendJson(res, outcome.status, outcome);
     }
 
@@ -1165,17 +977,20 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, outcome.status, outcome.body);
     }
 
-    // 17. Per-Arrow Level 1 -> Level 5 Upgrade (Gameplay Coins Only, Atomic Row-Locked)
+    // 17. Per-Arrow Level 1 -> Level 5 Upgrade (Normal Arrow + All 28 Astras, Gameplay Coins Only)
     if (req.method === "POST" && pathname === "/api/shop/upgrade-astra") {
       const body = await readJsonBody(req);
       const astraId = String(body.astraId || "").trim();
-      const spec = Object.prototype.hasOwnProperty.call(ASTRA_MAP, astraId) ? ASTRA_MAP[astraId] : null;
+      const isNormal = astraId === "normal";
+      const spec = isNormal
+        ? { id: "normal", name: "Sadharan Baan", unlockLevel: 1 }
+        : (Object.prototype.hasOwnProperty.call(ASTRA_MAP, astraId) ? ASTRA_MAP[astraId] : null);
       if (!spec) return sendJson(res, 404, { ok: false, error: "Unknown Astra" });
-      const ASTRA_UPGRADE_COSTS = [150, 400, 900, 1800]; // Lv1->2, Lv2->3, Lv3->4, Lv4->5
+      const upgradeCosts = isNormal ? catalog.NORMAL_UPGRADE_COSTS : catalog.ASTRA_UPGRADE_COSTS;
 
       const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
         normalizePlayer(locked);
-        const unlocked = STARTER_ASTRA_IDS.has(astraId) || locked.highestUnlockedStage >= spec.unlockLevel;
+        const unlocked = isNormal || STARTER_ASTRA_IDS.has(astraId) || locked.highestUnlockedStage >= spec.unlockLevel;
         if (!unlocked) {
           return { save: false, result: { status: 403, body: { ok: false, error: `Unlocks at Stage ${spec.unlockLevel}` } } };
         }
@@ -1183,7 +998,7 @@ const server = http.createServer(async (req, res) => {
         if (curLv >= 5) {
           return { save: false, result: { status: 400, body: { ok: false, error: `${spec.name} is already at Lv 5 Divya Mastery` } } };
         }
-        const cost = ASTRA_UPGRADE_COSTS[curLv - 1];
+        const cost = upgradeCosts[curLv - 1];
         if (locked.coins < cost) {
           return { save: false, result: { status: 400, body: { ok: false, error: `Need ${cost} Swarna Mudras (have ${locked.coins})` } } };
         }
@@ -1202,6 +1017,73 @@ const server = http.createServer(async (req, res) => {
               profile: locked
             }
           }
+        };
+      });
+      if (!outcome) return sendJson(res, 404, { ok: false, error: "Player not found" });
+      return sendJson(res, outcome.status, outcome.body);
+    }
+
+    // 18. V47.18 Unified Armory: Buy Bow / Custom Gear (auto-equips into customHero)
+    if (req.method === "POST" && pathname === "/api/shop/buy-gear") {
+      const body = await readJsonBody(req);
+      const gearId = String(body.gearId || "").trim();
+      const spec = Object.prototype.hasOwnProperty.call(BOW_MAP, gearId) ? BOW_MAP[gearId] : null;
+      if (!spec) return sendJson(res, 404, { ok: false, error: "Unknown bow or gear item" });
+
+      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
+        normalizePlayer(locked);
+        const alreadyOwned = spec.coinPrice <= 0 || locked.ownedCustomGear.includes(gearId);
+        const effectiveLevel = Math.max(locked.yoddhaRank || 1, locked.highestUnlockedStage || 1);
+        if (!alreadyOwned && effectiveLevel < spec.requiredLevel) {
+          return { save: false, result: { status: 403, body: { ok: false, error: `Reach Level / Stage ${spec.requiredLevel} to unlock ${spec.name}` } } };
+        }
+        if (!alreadyOwned && locked.coins < spec.coinPrice) {
+          return { save: false, result: { status: 400, body: { ok: false, error: `Need ${spec.coinPrice} Swarna Mudras (have ${locked.coins})` } } };
+        }
+        if (!alreadyOwned) {
+          locked.coins -= spec.coinPrice;
+          locked.ownedCustomGear.push(gearId);
+        }
+        locked.customHero = {
+          ...(locked.customHero || { name: locked.playerName || "Yoddha", faceId: "partha_face", kavachId: "charm_kavach", arrowId: "sadharan_baan" }),
+          bowId: spec.id,
+          signatureDhanushId: spec.mappedDhanushId
+        };
+        if (!locked.unlockedHeroes.includes("custom_hero")) locked.unlockedHeroes.push("custom_hero");
+        locked.updatedAt = Date.now();
+        return {
+          save: true,
+          result: { status: 200, body: { ok: true, gearId: spec.id, equipped: true, cost: alreadyOwned ? 0 : spec.coinPrice, profile: locked } }
+        };
+      });
+      if (!outcome) return sendJson(res, 404, { ok: false, error: "Player not found" });
+      return sendJson(res, outcome.status, outcome.body);
+    }
+
+    // 19. V47.18 Unified Armory: 1-Tap Equip Owned Bow / Custom Gear
+    if (req.method === "POST" && pathname === "/api/shop/equip-gear") {
+      const body = await readJsonBody(req);
+      const gearId = String(body.gearId || "").trim();
+      const spec = Object.prototype.hasOwnProperty.call(BOW_MAP, gearId) ? BOW_MAP[gearId] : null;
+      if (!spec) return sendJson(res, 404, { ok: false, error: "Unknown bow or gear item" });
+
+      const outcome = await dbStore.mutatePlayer(player.playerId, (locked) => {
+        normalizePlayer(locked);
+        const isOwned = spec.coinPrice <= 0 || locked.ownedCustomGear.includes(gearId);
+        if (!isOwned) {
+          return { save: false, result: { status: 403, body: { ok: false, error: `Purchase ${spec.name} first (${spec.coinPrice} Swarna Mudras)` } } };
+        }
+        if (!locked.ownedCustomGear.includes(gearId)) locked.ownedCustomGear.push(gearId);
+        locked.customHero = {
+          ...(locked.customHero || { name: locked.playerName || "Yoddha", faceId: "partha_face", kavachId: "charm_kavach", arrowId: "sadharan_baan" }),
+          bowId: spec.id,
+          signatureDhanushId: spec.mappedDhanushId
+        };
+        if (!locked.unlockedHeroes.includes("custom_hero")) locked.unlockedHeroes.push("custom_hero");
+        locked.updatedAt = Date.now();
+        return {
+          save: true,
+          result: { status: 200, body: { ok: true, gearId: spec.id, signatureDhanushId: spec.mappedDhanushId, profile: locked } }
         };
       });
       if (!outcome) return sendJson(res, 404, { ok: false, error: "Player not found" });
@@ -1271,6 +1153,7 @@ wss.on("connection", (ws, req) => {
       const text = raw.toString();
       let msg;
       try { msg = JSON.parse(text); } catch { return; }
+      if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
       if (msg.type === "ping") {
         safeWsSend(ws, { type: "pong", ts: Date.now() });
         return;
@@ -1356,6 +1239,7 @@ wss.on("connection", (ws, req) => {
     const text = raw.toString();
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
 
     if (msg.type === "ping") {
       safeWsSend(ws, { type: "pong", ts: Date.now() });

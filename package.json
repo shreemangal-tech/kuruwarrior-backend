@@ -1,7 +1,7 @@
 {
   "name": "kurukshetra-astra-duel-backend",
-  "version": "4.0.0",
-  "description": "PostgreSQL-backed Campaign Economy REST API + Real-Time P2P WebSocket Duel Relay for Kurukshetra: Astra Duel (Railway Ready \u2014 Ads & Gameplay-Points Only)",
+  "version": "4.7.18",
+  "description": "PostgreSQL-backed Campaign Economy REST API + Real-Time P2P WebSocket Duel Relay for Kurukshetra: Astra Duel (Railway Ready — Ads & Gameplay-Points Only)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -15,13 +15,6 @@
   "engines": {
     "node": ">=18.0.0"
   },
-  "keywords": [
-    "kurukshetra",
-    "mahabharata",
-    "game-backend",
-    "postgresql",
-    "websocket-relay",
-    "railway"
-  ],
+  "keywords": ["kurukshetra", "mahabharata", "game-backend", "postgresql", "websocket-relay", "railway"],
   "license": "MIT"
 }

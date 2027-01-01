@@ -1,13 +1,25 @@
 /**
- * Authoritative Game Economy & 30-Stage Kurukshetra Campaign Catalog
- * Mirrors GameCatalog.kt & EconomyModels.kt in the Android app.
+ * Authoritative Game Economy & 24-Stage Kurukshetra Campaign Catalog (V47.18)
+ * Exact 1-to-1 parity with GameCatalog.kt & EconomyModels.kt in the Android app.
  */
 
-const STARTER_COINS = 300;
+const STARTER_COINS = 350;
 const STARTER_GEMS = 15;
+const STARTER_ASTRA_QTY = 5;
+
+// V47.16+: Only the 5 starter Astras start with 5 charges each;
+// all other 23 Astras start at 0 and must be purchased with Swarna Mudras (Coins).
+// Sadharan Baan ("normal") is always unlimited and upgradeable Lv 1 -> Lv 5.
 const STARTER_INVENTORY = {
-  agni: 1 // 1 starter Agni Astra charge; Sadharan Baan (normal) is always unlimited
+  agni: STARTER_ASTRA_QTY,
+  varuna: STARTER_ASTRA_QTY,
+  vayu: STARTER_ASTRA_QTY,
+  parvata: STARTER_ASTRA_QTY,
+  naga: STARTER_ASTRA_QTY
 };
+
+const ASTRA_UPGRADE_COSTS = [150, 400, 900, 1800];  // Lv1->2, Lv2->3, Lv3->4, Lv4->5 (28 Astras)
+const NORMAL_UPGRADE_COSTS = [100, 260, 600, 1200]; // Lv1->2, Lv2->3, Lv3->4, Lv4->5 (Sadharan Baan)
 
 const CAMPAIGN_LEVELS = [
   // ACT I: PRATIJNA & EARLY SKIRMISHES (Levels 1-6)
@@ -40,271 +52,53 @@ const CAMPAIGN_LEVELS = [
   { level: 21, act: 4, dayLabel: "Trial III · Storm",  title: "Shiva's Trident Trial",         subtitle: "Ashwatthama channels Rudra's wrath",              enemyHeroId: "ashwatthama", difficulty: "HARD",   enemyHpScale: 1.35, enemyArmorScale: 1.30, weather: "storm", isBoss: false, firstClearCoins: 680, replayCoins: 265, firstClearGems: 7, xpReward: 480, bonusAstraId: "pashupata",  bonusAstraQty: 1 },
   { level: 22, act: 4, dayLabel: "Trial IV · Dusk",    title: "Suryaputra Unbound",            subtitle: "Karna at peak Solar Kavacha mastery",             enemyHeroId: "karna",       difficulty: "HARD",   enemyHpScale: 1.42, enemyArmorScale: 1.38, weather: "dusk",  isBoss: false, firstClearCoins: 750, replayCoins: 290, firstClearGems: 8, xpReward: 540, bonusAstraId: "brahma",     bonusAstraQty: 1 },
   { level: 23, act: 4, dayLabel: "Trial V · Storm",    title: "Brahmashirsha Convergence",     subtitle: "Two divine weapons threaten the cosmos",          enemyHeroId: "ashwatthama", difficulty: "HARD",   enemyHpScale: 1.48, enemyArmorScale: 1.40, weather: "storm", isBoss: false, firstClearCoins: 850, replayCoins: 320, firstClearGems: 10,xpReward: 600, bonusAstraId: "vaishnava",  bonusAstraQty: 1 },
-  { level: 24, act: 4, dayLabel: "Trial VI · BOSS",    title: "Boss: Kurukshetra Pralaya",     subtitle: "Atirathi showdown under cosmic thunder",          enemyHeroId: "karna",       difficulty: "HARD",   enemyHpScale: 1.54, enemyArmorScale: 1.46, weather: "storm", isBoss: true,  firstClearCoins: 1150,replayCoins: 380, firstClearGems: 18,xpReward: 720, bonusAstraId: "brahmashirsha", bonusAstraQty: 1 },
-
-  // ACT V: DIVYA PRALAYA & DHARMA YUDDHA FINALE (Levels 25-30)
-  { level: 25, act: 5, dayLabel: "Finale I · Dusk",    title: "Night of the Sauptika",         subtitle: "Ashwatthama's ruthless nocturnal ambush",         enemyHeroId: "ashwatthama", difficulty: "HARD",   enemyHpScale: 1.56, enemyArmorScale: 1.48, weather: "dusk",  isBoss: false, firstClearCoins: 980, replayCoins: 350, firstClearGems: 10,xpReward: 760, bonusAstraId: "rudra",      bonusAstraQty: 2 },
-  { level: 26, act: 5, dayLabel: "Finale II · Storm",  title: "Ganga Putra's Awakening",       subtitle: "Pitamaha commands icy Varuna volleys",            enemyHeroId: "bhishma",     difficulty: "HARD",   enemyHpScale: 1.60, enemyArmorScale: 1.52, weather: "storm", isBoss: false, firstClearCoins: 1060,replayCoins: 375, firstClearGems: 11,xpReward: 800, bonusAstraId: "tvashtra",   bonusAstraQty: 2 },
-  { level: 27, act: 5, dayLabel: "Finale III · BOSS",  title: "Boss: Kavacha & Kundala Zenith",subtitle: "Shatter Karna's unyielding solar barrier",        enemyHeroId: "karna",       difficulty: "HARD",   enemyHpScale: 1.65, enemyArmorScale: 1.58, weather: "dusk",  isBoss: true,  firstClearCoins: 1350,replayCoins: 430, firstClearGems: 18,xpReward: 880, bonusAstraId: "pramohana",  bonusAstraQty: 2 },
-  { level: 28, act: 5, dayLabel: "Finale IV · Storm",  title: "Narayana & Rudra Convergence",  subtitle: "Survive twin celestial Mahastra barrages",        enemyHeroId: "ashwatthama", difficulty: "HARD",   enemyHpScale: 1.68, enemyArmorScale: 1.58, weather: "storm", isBoss: false, firstClearCoins: 1180,replayCoins: 410, firstClearGems: 12,xpReward: 940, bonusAstraId: "pashupata",  bonusAstraQty: 2 },
-  { level: 29, act: 5, dayLabel: "Finale V · Storm",   title: "Atirathi Sovereign Trial",      subtitle: "Master every Astra against Pitamaha",             enemyHeroId: "bhishma",     difficulty: "HARD",   enemyHpScale: 1.72, enemyArmorScale: 1.64, weather: "storm", isBoss: false, firstClearCoins: 1300,replayCoins: 450, firstClearGems: 15,xpReward: 1020,bonusAstraId: "vaishnava",  bonusAstraQty: 2 },
-  { level: 30, act: 5, dayLabel: "FINAL · MAHABOSS",   title: "Mahaboss: Dharma Yuddha Finale",subtitle: "Supreme Kurukshetra finale for eternal glory",    enemyHeroId: "karna",       difficulty: "HARD",   enemyHpScale: 1.82, enemyArmorScale: 1.72, weather: "storm", isBoss: true,  firstClearCoins: 2400,replayCoins: 650, firstClearGems: 35,xpReward: 1400,bonusAstraId: "brahmanda",  bonusAstraQty: 2 }
+  { level: 24, act: 4, dayLabel: "FINAL · MAHABOSS",   title: "Mahaboss: Kurukshetra Pralaya", subtitle: "Ultimate Atirathi showdown for Dharma",           enemyHeroId: "karna",       difficulty: "HARD",   enemyHpScale: 1.60, enemyArmorScale: 1.50, weather: "storm", isBoss: true,  firstClearCoins: 1500,replayCoins: 450, firstClearGems: 25,xpReward: 900, bonusAstraId: "brahmanda",  bonusAstraQty: 1 }
 ];
 
-// Consumable Astra Shop Catalog (all 28 non-normal Astras; "normal" is always free & unlimited)
+// V47.15/V47.18: Balanced finite consumable coin-refill economy (15% bundle3 discount, carry caps 10..20)
 const ASTRA_SHOP = [
-  {
-    "id": "agni",
-    "name": "Agni Astra",
-    "tier": "Starter",
-    "unlockLevel": 1,
-    "coinPrice": 150,
-    "bundle3Price": 380,
-    "maxCarry": 8
-  },
-  {
-    "id": "varuna",
-    "name": "Varunastra",
-    "tier": "Starter",
-    "unlockLevel": 1,
-    "coinPrice": 150,
-    "bundle3Price": 380,
-    "maxCarry": 8
-  },
-  {
-    "id": "vayu",
-    "name": "Vayavyastra",
-    "tier": "Starter",
-    "unlockLevel": 1,
-    "coinPrice": 220,
-    "bundle3Price": 560,
-    "maxCarry": 6
-  },
-  {
-    "id": "parvata",
-    "name": "Parvatastra",
-    "tier": "Starter",
-    "unlockLevel": 1,
-    "coinPrice": 260,
-    "bundle3Price": 660,
-    "maxCarry": 6
-  },
-  {
-    "id": "parjanya",
-    "name": "Parjanyastra",
-    "tier": "Yoddha",
-    "unlockLevel": 2,
-    "coinPrice": 100,
-    "bundle3Price": 255,
-    "maxCarry": 8
-  },
-  {
-    "id": "bhauma",
-    "name": "Bhaumastra",
-    "tier": "Yoddha",
-    "unlockLevel": 2,
-    "coinPrice": 180,
-    "bundle3Price": 460,
-    "maxCarry": 8
-  },
-  {
-    "id": "sammohana",
-    "name": "Sammohanastra",
-    "tier": "Yoddha",
-    "unlockLevel": 5,
-    "coinPrice": 280,
-    "bundle3Price": 715,
-    "maxCarry": 6
-  },
-  {
-    "id": "tvashtra",
-    "name": "Tvashtrastra",
-    "tier": "Yoddha",
-    "unlockLevel": 6,
-    "coinPrice": 300,
-    "bundle3Price": 765,
-    "maxCarry": 6
-  },
-  {
-    "id": "indra",
-    "name": "Indrastra",
-    "tier": "Yoddha",
-    "unlockLevel": 7,
-    "coinPrice": 340,
-    "bundle3Price": 865,
-    "maxCarry": 5
-  },
-  {
-    "id": "naga",
-    "name": "Nagastra",
-    "tier": "Yoddha",
-    "unlockLevel": 4,
-    "coinPrice": 360,
-    "bundle3Price": 920,
-    "maxCarry": 5
-  },
-  {
-    "id": "pramohana",
-    "name": "Pramohanastra",
-    "tier": "Yoddha",
-    "unlockLevel": 9,
-    "coinPrice": 380,
-    "bundle3Price": 970,
-    "maxCarry": 5
-  },
-  {
-    "id": "shabdabhedi",
-    "name": "Shabdabhedi Baan",
-    "tier": "Yoddha",
-    "unlockLevel": 10,
-    "coinPrice": 420,
-    "bundle3Price": 1070,
-    "maxCarry": 5
-  },
-  {
-    "id": "mohini",
-    "name": "Mohinastra",
-    "tier": "Yoddha",
-    "unlockLevel": 6,
-    "coinPrice": 440,
-    "bundle3Price": 1120,
-    "maxCarry": 5
-  },
-  {
-    "id": "garuda",
-    "name": "Garudastra",
-    "tier": "Yoddha",
-    "unlockLevel": 5,
-    "coinPrice": 480,
-    "bundle3Price": 1225,
-    "maxCarry": 5
-  },
-  {
-    "id": "chandra",
-    "name": "Chandrahasastra",
-    "tier": "Maharathi",
-    "unlockLevel": 6,
-    "coinPrice": 520,
-    "bundle3Price": 1325,
-    "maxCarry": 4
-  },
-  {
-    "id": "anjalika",
-    "name": "Anjalikastra",
-    "tier": "Maharathi",
-    "unlockLevel": 14,
-    "coinPrice": 560,
-    "bundle3Price": 1430,
-    "maxCarry": 4
-  },
-  {
-    "id": "bhargava",
-    "name": "Bhargavastra",
-    "tier": "Maharathi",
-    "unlockLevel": 15,
-    "coinPrice": 620,
-    "bundle3Price": 1580,
-    "maxCarry": 4
-  },
-  {
-    "id": "vajra",
-    "name": "Vajrastra",
-    "tier": "Maharathi",
-    "unlockLevel": 16,
-    "coinPrice": 680,
-    "bundle3Price": 1735,
-    "maxCarry": 4
-  },
-  {
-    "id": "rudra",
-    "name": "Rudrastra",
-    "tier": "Maharathi",
-    "unlockLevel": 16,
-    "coinPrice": 700,
-    "bundle3Price": 1785,
-    "maxCarry": 4
-  },
-  {
-    "id": "surya",
-    "name": "Suryastra",
-    "tier": "Maharathi",
-    "unlockLevel": 17,
-    "coinPrice": 750,
-    "bundle3Price": 1910,
-    "maxCarry": 4
-  },
-  {
-    "id": "yama",
-    "name": "Yamadandastra",
-    "tier": "Mahastra",
-    "unlockLevel": 18,
-    "coinPrice": 950,
-    "bundle3Price": 2420,
-    "maxCarry": 3
-  },
-  {
-    "id": "narayana",
-    "name": "Narayanastra",
-    "tier": "Mahastra",
-    "unlockLevel": 19,
-    "coinPrice": 1200,
-    "bundle3Price": 3060,
-    "maxCarry": 3
-  },
-  {
-    "id": "sudarshana",
-    "name": "Sudarshana Chakra",
-    "tier": "Mahastra",
-    "unlockLevel": 20,
-    "coinPrice": 1400,
-    "bundle3Price": 3570,
-    "maxCarry": 2
-  },
-  {
-    "id": "pashupata",
-    "name": "Pashupatastra",
-    "tier": "Mahastra",
-    "unlockLevel": 21,
-    "coinPrice": 1600,
-    "bundle3Price": 4080,
-    "maxCarry": 2
-  },
-  {
-    "id": "brahma",
-    "name": "Brahmastra",
-    "tier": "Mahastra",
-    "unlockLevel": 22,
-    "coinPrice": 1800,
-    "bundle3Price": 4590,
-    "maxCarry": 2
-  },
-  {
-    "id": "vaishnava",
-    "name": "Vaishnavastra",
-    "tier": "Mahastra",
-    "unlockLevel": 23,
-    "coinPrice": 2100,
-    "bundle3Price": 5350,
-    "maxCarry": 1
-  },
-  {
-    "id": "brahmashirsha",
-    "name": "Brahmashirsha",
-    "tier": "Mahastra",
-    "unlockLevel": 23,
-    "coinPrice": 2200,
-    "bundle3Price": 5610,
-    "maxCarry": 1
-  },
-  {
-    "id": "brahmanda",
-    "name": "Brahmandastra",
-    "tier": "Mahastra",
-    "unlockLevel": 24,
-    "coinPrice": 2500,
-    "bundle3Price": 6375,
-    "maxCarry": 1
-  }
+  { id: "agni",          name: "Agni Astra",        tier: "Starter",   unlockLevel: 1, coinPrice: 75,   bundle3Price: 190,  maxCarry: 20 },
+  { id: "varuna",        name: "Varunastra",        tier: "Starter",   unlockLevel: 1, coinPrice: 75,   bundle3Price: 190,  maxCarry: 20 },
+  { id: "vayu",          name: "Vayavyastra",       tier: "Starter",   unlockLevel: 1, coinPrice: 95,   bundle3Price: 240,  maxCarry: 20 },
+  { id: "parvata",       name: "Parvatastra",       tier: "Starter",   unlockLevel: 1, coinPrice: 110,  bundle3Price: 280,  maxCarry: 20 },
+  { id: "parjanya",      name: "Parjanyastra",      tier: "Yoddha",    unlockLevel: 1, coinPrice: 65,   bundle3Price: 165,  maxCarry: 20 },
+  { id: "bhauma",        name: "Bhaumastra",        tier: "Yoddha",    unlockLevel: 1, coinPrice: 90,   bundle3Price: 230,  maxCarry: 20 },
+  { id: "sammohana",     name: "Sammohanastra",     tier: "Yoddha",    unlockLevel: 1, coinPrice: 130,  bundle3Price: 330,  maxCarry: 20 },
+  { id: "tvashtra",      name: "Tvashtrastra",      tier: "Yoddha",    unlockLevel: 1, coinPrice: 140,  bundle3Price: 355,  maxCarry: 20 },
+  { id: "indra",         name: "Indrastra",         tier: "Yoddha",    unlockLevel: 1, coinPrice: 160,  bundle3Price: 410,  maxCarry: 20 },
+  { id: "naga",          name: "Nagastra",          tier: "Yoddha",    unlockLevel: 1, coinPrice: 170,  bundle3Price: 435,  maxCarry: 20 },
+  { id: "pramohana",     name: "Pramohanastra",     tier: "Yoddha",    unlockLevel: 1, coinPrice: 180,  bundle3Price: 460,  maxCarry: 20 },
+  { id: "shabdabhedi",   name: "Shabdabhedi Baan",  tier: "Yoddha",    unlockLevel: 1, coinPrice: 195,  bundle3Price: 495,  maxCarry: 20 },
+  { id: "mohini",        name: "Mohinastra",        tier: "Yoddha",    unlockLevel: 1, coinPrice: 205,  bundle3Price: 520,  maxCarry: 20 },
+  { id: "garuda",        name: "Garudastra",        tier: "Yoddha",    unlockLevel: 1, coinPrice: 220,  bundle3Price: 560,  maxCarry: 20 },
+  { id: "chandra",       name: "Chandrahasastra",   tier: "Maharathi", unlockLevel: 1, coinPrice: 250,  bundle3Price: 640,  maxCarry: 15 },
+  { id: "anjalika",      name: "Anjalikastra",      tier: "Maharathi", unlockLevel: 1, coinPrice: 270,  bundle3Price: 690,  maxCarry: 15 },
+  { id: "bhargava",      name: "Bhargavastra",      tier: "Maharathi", unlockLevel: 1, coinPrice: 295,  bundle3Price: 750,  maxCarry: 15 },
+  { id: "vajra",         name: "Vajrastra",         tier: "Maharathi", unlockLevel: 1, coinPrice: 320,  bundle3Price: 815,  maxCarry: 15 },
+  { id: "rudra",         name: "Rudrastra",         tier: "Maharathi", unlockLevel: 1, coinPrice: 340,  bundle3Price: 865,  maxCarry: 15 },
+  { id: "surya",         name: "Suryastra",         tier: "Maharathi", unlockLevel: 1, coinPrice: 375,  bundle3Price: 955,  maxCarry: 15 },
+  { id: "yama",          name: "Yamadandastra",     tier: "Mahastra",  unlockLevel: 1, coinPrice: 480,  bundle3Price: 1225, maxCarry: 10 },
+  { id: "narayana",      name: "Narayanastra",      tier: "Mahastra",  unlockLevel: 1, coinPrice: 560,  bundle3Price: 1430, maxCarry: 10 },
+  { id: "sudarshana",    name: "Sudarshana Chakra", tier: "Mahastra",  unlockLevel: 1, coinPrice: 650,  bundle3Price: 1660, maxCarry: 10 },
+  { id: "pashupata",     name: "Pashupatastra",     tier: "Mahastra",  unlockLevel: 1, coinPrice: 750,  bundle3Price: 1910, maxCarry: 10 },
+  { id: "brahma",        name: "Brahmastra",        tier: "Mahastra",  unlockLevel: 1, coinPrice: 850,  bundle3Price: 2170, maxCarry: 10 },
+  { id: "vaishnava",     name: "Vaishnavastra",     tier: "Mahastra",  unlockLevel: 1, coinPrice: 950,  bundle3Price: 2420, maxCarry: 10 },
+  { id: "brahmashirsha", name: "Brahmashirsha",     tier: "Mahastra",  unlockLevel: 1, coinPrice: 1000, bundle3Price: 2550, maxCarry: 10 },
+  { id: "brahmanda",     name: "Brahmandastra",     tier: "Mahastra",  unlockLevel: 1, coinPrice: 1100, bundle3Price: 2805, maxCarry: 10 }
+];
+
+// V47.18: Unified Armory Bows (Dhanush) mirroring CustomGearCatalog.BOW_LIST
+const CUSTOM_GEAR_BOWS = [
+  { id: "vansha_bow",   slot: "BOW", name: "Vansha Dhanush",   coinPrice: 0,    requiredLevel: 1,  hpBonus: 0,  aimDotsBonus: 0, mappedDhanushId: "gandiva" },
+  { id: "shringa_bow",  slot: "BOW", name: "Shringa Recurve",  coinPrice: 0,    requiredLevel: 1,  hpBonus: 0,  aimDotsBonus: 0, mappedDhanushId: "sharnga" },
+  { id: "raudra_bow",   slot: "BOW", name: "Raudra Ironbow",   coinPrice: 300,  requiredLevel: 2,  hpBonus: 5,  aimDotsBonus: 0, mappedDhanushId: "pinaka"  },
+  { id: "vayavya_bow",  slot: "BOW", name: "Vayavya Windbow",  coinPrice: 450,  requiredLevel: 4,  hpBonus: 5,  aimDotsBonus: 1, mappedDhanushId: "kodanda" },
+  { id: "mahendra_bow", slot: "BOW", name: "Mahendra Goldbow", coinPrice: 650,  requiredLevel: 6,  hpBonus: 10, aimDotsBonus: 1, mappedDhanushId: "sharnga" },
+  { id: "kodanda",      slot: "BOW", name: "Kodanda",          coinPrice: 850,  requiredLevel: 8,  hpBonus: 12, aimDotsBonus: 1, mappedDhanushId: "kodanda" },
+  { id: "sharnga",      slot: "BOW", name: "Sharnga",          coinPrice: 1100, requiredLevel: 10, hpBonus: 15, aimDotsBonus: 2, mappedDhanushId: "sharnga" },
+  { id: "gandiva",      slot: "BOW", name: "Gandiva",          coinPrice: 1400, requiredLevel: 12, hpBonus: 18, aimDotsBonus: 2, mappedDhanushId: "gandiva" },
+  { id: "vijaya",       slot: "BOW", name: "Vijaya Dhanush",   coinPrice: 1800, requiredLevel: 15, hpBonus: 20, aimDotsBonus: 2, mappedDhanushId: "vijaya"  },
+  { id: "pinaka",       slot: "BOW", name: "Pinaka",           coinPrice: 2400, requiredLevel: 18, hpBonus: 25, aimDotsBonus: 2, mappedDhanushId: "pinaka"  }
 ];
 
 const HERO_SHOP = [
@@ -317,7 +111,7 @@ const HERO_SHOP = [
 const UPGRADE_SHOP = [
   { id: "bow_power",   name: "Dhanush Tension", desc: "+4% Arrow & Astra Damage per level", maxLevel: 5, baseCost: 220, stepCost: 180 },
   { id: "ratha_armor", name: "Ratha Kavacha",   desc: "+12 Max Armor per level",            maxLevel: 5, baseCost: 200, stepCost: 160 },
-  { id: "tapas_regen", name: "Tapas Flow",      desc: "+8% Starting & Passive Tapas/lv",    maxLevel: 5, baseCost: 240, stepCost: 190 }
+  { id: "tapas_regen", name: "Energy Flow",     desc: "+8% Starting & Regen Energy/lv",     maxLevel: 5, baseCost: 240, stepCost: 190 }
 ];
 
 const DAILY_REWARDS = [
@@ -333,9 +127,13 @@ const DAILY_REWARDS = [
 module.exports = {
   STARTER_COINS,
   STARTER_GEMS,
+  STARTER_ASTRA_QTY,
   STARTER_INVENTORY,
+  ASTRA_UPGRADE_COSTS,
+  NORMAL_UPGRADE_COSTS,
   CAMPAIGN_LEVELS,
   ASTRA_SHOP,
+  CUSTOM_GEAR_BOWS,
   HERO_SHOP,
   UPGRADE_SHOP,
   DAILY_REWARDS

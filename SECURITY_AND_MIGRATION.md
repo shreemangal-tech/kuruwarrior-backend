@@ -1,18 +1,12 @@
 # Backend audit remediation
 
-## Current match-session behavior
-
-The latest implementation adds `/api/match/start` and accepts campaign, quick-duel, and Matsya reward submissions with an owned, unexpired, single-use match token. The earlier statement below that these endpoints always return 409 is superseded: submissions without a valid session still return 409, while valid sessions permit payouts. Tokens do not prove that gameplay occurred or validate client-reported victory, score, health, or combat statistics. Independent gameplay validation remains necessary before treating these payouts as verified results.
-
-The Docker image now includes the security and AdMob verification modules and installs dependencies with `npm ci`. The lockfile includes PostgreSQL and matches package version 4.0.0. Local tests do not establish production PostgreSQL or live AdMob readiness.
-
 ## Implemented
 
 - Guest login requires a persisted, random installation credential. Only its SHA-256 digest is stored server-side; the digest is excluded from API responses. Registration is serialized, including PostgreSQL registration across instances.
 - Public IDs cannot authenticate, leaderboard rows omit identity IDs, and room statistics omit room codes. An occupied WebSocket role cannot be replaced, including a waiting host. The legacy relay has the same occupied-role guard.
 - Bearer sessions expire after 30 days, only three tokens are retained per account, and previously unowned legacy tokens no longer authenticate.
 - Shop, stock, chest, daily and mission writes use row-locked transactions (per-player locks in JSON fallback), including concurrent duplicate-claim protection.
-- Astra catalog values match Android's 28 entries. Default decks contain five Astras. Tactical charge purchases are rejected. Deals/chests cannot grant locked Mahastras. Swarna chests have an authoritative 12-gem price and decrement the correct chest count.
+- Astra catalog values match Android's 28 entries. Default decks contain five Astras. All 28 Astras use finite stock; Normal Arrow remains unlimited and supports levels 1–5. Deals/chests cannot grant locked Astras. The ten-bow catalog supports purchasing and equipping owned bows. Swarna chests have an authoritative 12-gem price and decrement the correct chest count.
 - Direct client ad claims grant zero. Verified AdMob callbacks require an allowed ad unit, a prepared nonce, a fresh signed timestamp, and an unused transaction. Settlement is atomic, capped at 15/day and 3 gem ads/day; revive is exempt from the coin-ad cooldown.
 
 ## Local progress and legacy accounts
@@ -41,4 +35,14 @@ Reference: [Google's rewarded SSV verification documentation](https://developers
 
 ## Verification
 
-Run `node --test backend-server/test/*.test.js` from the repository root. Six test groups cover credentials/private data, original-byte ECDSA verification and tampering, duplicate/ad-cap settlement, stale/unprepared callbacks, exact Astra catalog parity, and an isolated HTTP/WebSocket server. Integration checks cover identity takeover attempts, bare-header rejection, forged sync/reward requests, concurrent daily claims, authoritative chest price/counts, strict chest eligibility, and waiting-host hijack rejection. Tests use a temporary local JSON database and never mutate production services.
+Run `npm test` from the backend repository root. Eight test groups cover credentials/private data, original-byte ECDSA verification and tampering, duplicate/ad-cap settlement, stale/unprepared callbacks, exact Astra catalog parity, and an isolated HTTP/WebSocket server. Integration checks cover identity takeover attempts, bare-header rejection, forged sync/reward requests, concurrent daily claims, authoritative chest price/counts, strict chest eligibility, and waiting-host hijack rejection. Tests use a temporary local JSON database and never mutate production services.
+
+## Backend review — 2027-01-01
+
+- Retained the V4.7.18 economy, five-Astra starter deck, bow purchasing/equipping, version 488 metadata, and 120-coin refill/shortfall rewards.
+- Restored the AdMob unit-ID matcher, dependency lockfile (including PostgreSQL), and Docker runtime modules. Docker copies only the catalog and excludes local databases, environment files and Git history from its build context.
+- Retained existing request/connection limits, profile normalization, token cleanup, certificate verification defaults and private session filtering.
+- Request bodies are parsed before player locks are acquired. JSON fallback mutations now use a copy, so declined or failed transactions leave saved data unchanged and failed locks do not cause unhandled rejections.
+- Both WebSocket handlers ignore null, array and primitive JSON messages. Integration coverage verifies both handlers still answer ping afterward.
+- Executed: all eight tests passed, including isolated HTTP/WebSocket integration, JSON transaction rollback/concurrency, and Android Astra catalog parity. JavaScript syntax and Git whitespace checks passed.
+- Not verified: live PostgreSQL, live AdMob callbacks, Railway deployment, or a Docker build (Docker daemon access was unavailable).

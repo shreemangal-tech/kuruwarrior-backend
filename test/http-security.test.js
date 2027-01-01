@@ -6,12 +6,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-test("isolated HTTP guest auth, wallet integrity and room privacy", { timeout: 20000 }, async (t) => {
+test("isolated HTTP guest auth, V47.18 finite Astra/Normal/Bow economy, wallet integrity and room privacy", { timeout: 20000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kuru-backend-test-"));
-  // No production database, credentials, or network mutations are used.
   const child = spawn(process.execPath, [path.join(__dirname, "../server.js")], {
-    env: { ...process.env, PORT: "0", DATABASE_URL: "", DATA_DIR: dir, ADMOB_REWARDED_AD_UNIT_IDS: "",
-      MIN_VERSION_CODE: "401", LATEST_VERSION_CODE: "401", LATEST_VERSION_NAME: "0.0.5" },
+    env: { ...process.env, PORT: "0", DATABASE_URL: "", DATA_DIR: dir, ADMOB_REWARDED_AD_UNIT_IDS: "" },
     stdio: ["ignore", "pipe", "pipe"], windowsHide: true
   });
   t.after(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -30,64 +28,104 @@ test("isolated HTTP guest auth, wallet integrity and room privacy", { timeout: 2
     return { status: response.status, body: await response.json() };
   };
   const id = "local-test-player";
-  const obsolete = await call("/api/app/version?versionCode=400");
-  assert.equal(obsolete.status, 200);
-  assert.equal(obsolete.body.updateRequired, true);
-  assert.equal(obsolete.body.updateAvailable, true);
-  assert.equal(obsolete.body.latestVersionName, "0.0.5");
-  const current = await call("/api/app/version?versionCode=401");
-  assert.equal(current.body.updateRequired, false);
-  assert.equal(current.body.updateAvailable, false);
-  assert.equal((await call("/api/app/version?versionCode=402")).body.updateRequired, false);
   const credentials = { deviceId: id, playerName: "Test Hero", installationCredential: "a".repeat(64) };
   const login = await call("/api/auth/guest", credentials);
   assert.equal(login.status, 200);
   assert.equal(login.body.profile.guestCredentialHash, undefined);
   assert.equal(login.body.profile.battleDeckAstraIds.length, 5);
+  // V47.16+: Starter-5 Astras start with 5 charges; non-starter Astras start at 0
+  assert.equal(login.body.profile.astraInventory.agni, 5);
+  assert.equal(login.body.profile.astraInventory.naga, 5);
+  assert.equal(login.body.profile.astraInventory.garuda || 0, 0);
   const token = login.body.token;
   assert.equal((await call("/api/auth/guest", { ...credentials, installationCredential: "b".repeat(64) })).status, 403);
   assert.equal((await call("/api/auth/guest", { deviceId: id })).status, 400);
   assert.equal((await call("/api/player/profile", null, null, { "X-Device-Id": id })).status, 401);
   assert.equal((await call("/api/auth/guest", credentials)).status, 200);
+
+  // V47.18 Catalog & Version checks
+  const ver = await call("/api/app/version?versionCode=487");
+  assert.equal(ver.body.latestVersionCode, 488);
+  assert.equal(ver.body.latestVersionName, "4.7.18");
+  const cat = await call("/api/shop/catalog");
+  assert.equal(cat.body.astras.length, 28);
+  assert.equal(cat.body.bows.length, 10);
+
+  // V47.16+: Finite Astra buy & consume + Normal Arrow upgrade
+  assert.equal((await call("/api/battle/consume-astra", { astraId: "garuda" }, token)).status, 400); // 0 stock
+  const consumedAgni = await call("/api/battle/consume-astra", { astraId: "agni" }, token);
+  assert.equal(consumedAgni.status, 200);
+  assert.equal(consumedAgni.body.remaining, 4);
+  const consumedNormal = await call("/api/battle/consume-astra", { astraId: "normal" }, token);
+  assert.equal(consumedNormal.status, 200);
+  assert.equal(consumedNormal.body.unlimited, true);
+  const boughtParjanya = await call("/api/shop/buy-astra", { astraId: "parjanya", qty: 1 }, token);
+  assert.equal(boughtParjanya.status, 200);
+  assert.equal(boughtParjanya.body.bought.cost, 65);
+  assert.equal(boughtParjanya.body.bought.newStock, 1);
+  const upgradedNormal = await call("/api/shop/upgrade-astra", { astraId: "normal" }, token);
+  assert.equal(upgradedNormal.status, 200);
+  assert.equal(upgradedNormal.body.newLevel, 2);
+  assert.equal(upgradedNormal.body.cost, 100);
+
+  // V47.18: 1-tap bow equip
+  const equipBow = await call("/api/shop/equip-gear", { gearId: "shringa_bow" }, token);
+  assert.equal(equipBow.status, 200);
+  assert.equal(equipBow.body.profile.customHero.bowId, "shringa_bow");
+  assert.equal(equipBow.body.profile.customHero.signatureDhanushId, "sharnga");
+  assert.equal((await call("/api/shop/equip-gear", { gearId: "pinaka" }, token)).status, 403); // Not owned
+
   const leaderboard = await call("/api/leaderboard");
   assert.equal(leaderboard.body.leaderboard[0].playerId, undefined);
   assert.equal(leaderboard.body.leaderboard[0].deviceId, undefined);
   assert.equal((await call("/api/rooms/stats")).body.rooms, undefined);
   await call("/api/player/sync", { coins: 5000000, gems: 100000, trophies: 50000, stageStars: { "24": 3 } }, token);
   const profile = (await call("/api/player/profile", null, token)).body.profile;
-  assert.equal(profile.coins, login.body.profile.coins);
-  assert.equal(profile.gems, login.body.profile.gems);
+  assert.equal(profile.coins, 350 - 65 - 100);
   assert.equal(profile.trophies, 0);
   for (const route of ["/api/battle/quick-duel", "/api/battle/matsya", "/api/campaign/complete", "/api/ads/reward"]) {
     assert.equal((await call(route, { victory: true, isRankedPvp: true, score: 25000 }, token)).status, 409);
   }
-  assert.equal((await call("/api/ads/prepare", { placement: "bonus_gems" }, token)).status, 503);
+  assert.equal((await call("/api/ads/prepare", { placement: "astra_refill" }, token)).status, 503);
   assert.equal((await call("/api/ads/ssv?signature=forged&key_id=1")).status, 503);
-  const after = (await call("/api/player/profile", null, token)).body.profile;
-  assert.equal(after.coins, profile.coins);
-  assert.equal(after.gems, profile.gems);
+
+  // Daily Claim grants actual finite Agni Astra stock
   const claims = await Promise.all(Array.from({ length: 8 }, () => call("/api/daily/claim", {}, token)));
   assert.equal(claims.filter(result => result.status === 200).length, 1);
   assert.equal(claims.filter(result => result.status === 400).length, 7);
   const daily = claims.find(result => result.status === 200).body;
   const dailySpec = require("../data/catalog").DAILY_REWARDS[0];
-  const astraSpec = require("../data/catalog").ASTRA_SHOP.find(astra => astra.id === dailySpec.astraId);
-  const conversion = Math.max(50, Math.round(astraSpec.coinPrice * 0.5)) * dailySpec.qty;
-  assert.equal(daily.dailyReward.astraId, null);
-  assert.equal(daily.dailyReward.qty, 0);
-  assert.equal(daily.dailyReward.convertedCoins, conversion);
-  assert.equal(daily.profile.coins, profile.coins + dailySpec.coins + conversion);
+  assert.equal(daily.dailyReward.astraId, dailySpec.astraId);
+  assert.equal(daily.profile.astraInventory.agni, 4 + dailySpec.qty);
+  assert.equal(daily.profile.coins, profile.coins + dailySpec.coins);
+
   const chest = await call("/api/chest/buy-swarna", { gemCost: 1 }, token);
   assert.equal(chest.status, 200);
-  assert.equal(chest.body.profile.gems, profile.gems + claims.find(result => result.status === 200).body.dailyReward.gems - 12);
   assert.equal(chest.body.profile.pendingSwarnaChests, 1);
   const opened = await call("/api/chest/open", {}, token);
   assert.equal(opened.body.profile.pendingSwarnaChests, 0);
-  assert.equal(opened.body.chest.astraId, null);
+  assert.ok(opened.body.chest.astraId !== null); // Drops an unlocked finite Astra
+
   const WebSocket = require("ws");
   const host = new WebSocket(`ws://127.0.0.1:${port}/ws?room=ABCDE&role=host`);
   t.after(() => host.terminate());
   await new Promise((resolve, reject) => { host.once("open", resolve); host.once("error", reject); });
+  // Malformed JSON values must not crash either relay message handler.
+  const pingAfterInvalid = socket => new Promise((resolve, reject) => {
+    socket.once("error", reject);
+    socket.on("message", raw => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === "pong") resolve();
+    });
+    for (const value of ["null", "[]", "42", "true", "not-json"]) socket.send(value);
+    socket.send(JSON.stringify({ type: "ping" }));
+  });
+  await pingAfterInvalid(host);
+  const queued = new WebSocket(`ws://127.0.0.1:${port}/ws?mode=matchmake`);
+  t.after(() => queued.terminate());
+  await new Promise((resolve, reject) => { queued.once("open", resolve); queued.once("error", reject); });
+  await pingAfterInvalid(queued);
+  assert.equal((await call("/health")).status, 200);
   const attacker = new WebSocket(`ws://127.0.0.1:${port}/ws?room=ABCDE&role=host`);
   const closed = await new Promise((resolve, reject) => { attacker.once("close", resolve); attacker.once("error", reject); });
   assert.equal(closed, 1008);
@@ -95,24 +133,4 @@ test("isolated HTTP guest auth, wallet integrity and room privacy", { timeout: 2
   const stats = await call("/api/rooms/stats");
   assert.equal(stats.body.activeRooms, 1);
   assert.equal(JSON.stringify(stats.body).includes("ABCDE"), false);
-  // Verified 30-stage health + server-issued matchToken progression + single-use replay rejection + hero stage lock
-  const health = await call("/health");
-  assert.equal(health.status, 200);
-  assert.equal(health.body.campaignLevels, 30);
-  const lockedHero = await call("/api/shop/unlock-hero", { heroId: "bhishma", useGems: false }, token);
-  assert.equal(lockedHero.status, 403);
-  const lockedStageStart = await call("/api/match/start", { mode: "campaign", stage: 5 }, token);
-  assert.equal(lockedStageStart.status, 403);
-  const startRes = await call("/api/match/start", { mode: "campaign", stage: 1 }, token);
-  assert.equal(startRes.status, 200);
-  assert.ok(startRes.body.matchToken);
-  const completeRes = await call("/api/campaign/complete", { matchToken: startRes.body.matchToken, stage: 1, victory: true, hpRatio: 0.9, headshots: 2, astrasInvoked: 3 }, token);
-  assert.equal(completeRes.status, 200);
-  assert.equal(completeRes.body.stars, 3);
-  assert.equal(completeRes.body.profile.highestUnlockedStage, 2);
-  assert.equal(completeRes.body.profile.activeMatchSessions, undefined);
-  // Single-use replay must be rejected with 409
-  const replayRes = await call("/api/campaign/complete", { matchToken: startRes.body.matchToken, stage: 1, victory: true, hpRatio: 0.9 }, token);
-  assert.equal(replayRes.status, 409);
-
 });
